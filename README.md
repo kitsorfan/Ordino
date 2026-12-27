@@ -1,0 +1,71 @@
+<div align="center">
+
+<img src="docs/icon.png" width="96" alt="">
+
+# Ordino
+
+**Sort photos into events, in a tidy archive.**
+
+Drop in a folder of photos. They come back as suggested events, you give each a name, and they go where they belong.<br>
+Free and open source, for Windows and Linux, in English and Greek.
+
+<img src="docs/screenshot.png" width="880" alt="Ordino with new photos grouped into suggested events, and one of them being named">
+
+</div>
+
+## What it does
+
+```
+2026/
+  12-Δεκέμβριος/
+    2026-12-10-Γενέθλια Οδυσσέα/
+      2026-12-10_Γενέθλια_Οδυσσέα_001.jpg
+      2026-12-10_Γενέθλια_Οδυσσέα_002.jpg
+    2026-12-27_30-Ταξίδι στην Τροία/
+      2026-12-27_Ταξίδι_στην_Τροία_001.jpg
+```
+
+An archive has a folder for each year, month and event. Ordino keeps to the folders that are there, however they're spelled, and new month folders follow the archive's language.
+
+### Sort new photos
+
+0. **Set the folders, once:** the temp folder, where new photos wait, and the archives they go to, such as one for the family and one for the club. Each has a name and a colour.
+1. **Read the temp folder**, or drop another from a camera, a phone or a shared album.
+2. **Look at the suggested events.** A subfolder with a name, such as “Διακοπές στην Ιθάκη”, is one event. Other photos are grouped by the gaps between them. Split, join, or drag photos from one to another.
+3. **Choose its archive and name it**, or pick an event from around that day that's in the archive already. Its photos are numbered again, all together, in the order they were taken.
+4. **Check every new name, one archive at a time, and apply.** Move the files, or copy them and keep the originals.
+
+### Wrong dates
+
+A date comes from the camera, or from the file's name. The file's own date is only a hint, as copying changes it. A date is marked when it's missing, in the future, too old, 1 January from a clock that started again, or at odds with the file's name.
+
+**Correct dates** asks when one photo was really taken, and can move all the photos from that camera by as much. The photos themselves are never edited: the archive remembers the corrected dates.
+
+### Tidy up
+
+Choose a year, and Ordino proposes what to change: folders to rename, files that are there twice, photos outside any event, and photos from another month. It reads dates in names such as `27_30-12 Ταξίδι`, `Εκδρομή στις 9-5-2012` and `Πάρτι-Κυριακή 9 Φεβρουαρίου 2014`, and otherwise looks at the photos. What's sure is ticked, and the rest waits for you.
+
+## Is it safe?
+
+- You see every old and new name before anything happens.
+- Nothing is overwritten, and no photo is deleted. Duplicates go to a folder for review.
+- Between disks, each file is copied and compared before the original is removed.
+- **History** undoes whole batches, even one cut short by a power cut. It's kept in the archive, in `.ordino`, so it goes where the archive goes.
+
+Keep a backup anyway. If you sync the archive with a program such as FreeFileSync, turn on its detection of moved files before renaming a lot.
+
+## Run it from source
+
+```
+python -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt pytest     # Windows: .venv\Scripts\python
+.venv/bin/python -m ordino
+.venv/bin/python -m pytest
+.venv/bin/python build.py                                      # the installer and packages, in dist/
+```
+
+Releases are made by pushing a tag such as `v1.0.0`: see [release.yml](.github/workflows/release.yml). Run `python .github/scripts/new_signing_key.py` once before that, so that the app can install its own updates.
+
+## License
+
+[MIT](LICENSE). The downloads include other software, under its own licenses: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

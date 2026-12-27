@@ -1,0 +1,545 @@
+"""Moving and renaming: planned in full first, then done one file at a time with a history that can undo it.
+
+The rules it keeps to:
+- Nothing is ever overwritten.
+- Between disks, a file is copied and compared before its original is removed.
+- Each step is written to the history before it's done, so a batch that was cut short can be undone too.
+"""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import json
+import os
+import shutil
+import stat
+import uuid
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from . import APP_VERSION, names
+from .dates import SIDECAR_TYPES, Media, sys_path
+from .dupes import CHUNK, Stop, Stopped, full_hash, never, quick_hash
+from .grouping import natural_key
+from .library import Archive, list_dir
+
+MOVE, COPY, FOLDER = "move", "copy", "folder"
+PART_PREFIX = ".ordino-part-"  # a copy that isn't complete yet
+SWAP_PREFIX = ".ordino-swap-"  # a file on its way to a name another one still has
+WINDOWS_PATH_LIMIT = 259
+
+
+@dataclass(frozen=True)
+class Move:
+    source: Path
+    target: Path
+    kind: str = MOVE
+
+
+@dataclass
+class Plan:
+    """What a batch will do."""
+
+    label: str
+    moves: list[Move] = field(default_factory=list)
+    corrected: list[Media] = field(default_factory=list)  # files whose date the user fixed
+
+    @property
+    def files(self) -> int:
+        return sum(move.kind != FOLDER for move in self.moves)
+
+
+# Problems check() finds, as (code, path)
+MISSING, TAKEN, TWICE, LONG_NAME, LONG_PATH, NO_SPACE = "missing", "taken", "twice", "long_name", "long_path", "no_space"
+BLOCKING = {MISSING, TAKEN, TWICE, LONG_NAME, NO_SPACE}
+
+
+def path_key(path: Path) -> str:
+    return names.key(str(path))
+
+
+def exists(path: Path) -> bool:
+    return os.path.lexists(sys_path(path))
+
+
+def check(plan: Plan, free_space: Callable[[Path], int] | None = None) -> list[tuple[str, Path]]:
+    """What would go wrong with the plan, before anything is touched."""
+    problems: list[tuple[str, Path]] = []
+    leaving = {path_key(move.source) for move in plan.moves if move.kind != COPY}
+    targets = Counter(path_key(move.target) for move in plan.moves)
+    needed = 0
+    listings: dict[Path, set[str]] = {}
+
+    def taken(path: Path) -> bool:
+        """Whether something has that name already, however its letters are composed."""
+        if path.parent not in listings:
+            try:
+                listings[path.parent] = {names.key(name) for name in os.listdir(sys_path(path.parent))}
+            except OSError:
+                listings[path.parent] = set()
+        return names.key(path.name) in listings[path.parent]
+
+    for move in plan.moves:
+        if not exists(move.source):
+            problems.append((MISSING, move.source))
+            continue
+        if targets[path_key(move.target)] > 1:
+            problems.append((TWICE, move.target))
+        elif path_key(move.target) not in leaving and taken(move.target):
+            problems.append((TAKEN, move.target))
+        if len(move.target.name.encode("utf-8")) > 255:
+            problems.append((LONG_NAME, move.target))
+        if len(str(move.target)) > max(WINDOWS_PATH_LIMIT, len(str(move.source))):
+            problems.append((LONG_PATH, move.target))
+        if move.kind != FOLDER and (move.kind == COPY or not _same_disk(move.source, move.target)):
+            needed += os.stat(sys_path(move.source)).st_size
+    if needed and plan.moves:
+        there = _existing_parent(plan.moves[0].target)
+        free = free_space(there) if free_space else shutil.disk_usage(there).free
+        if needed + 50 * CHUNK > free:
+            problems.append((NO_SPACE, there))
+    return problems
+
+
+def _existing_parent(path: Path) -> Path:
+    path = path.parent
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
+def _same_disk(source: Path, target: Path) -> bool:
+    try:
+        return os.stat(sys_path(source)).st_dev == os.stat(sys_path(_existing_parent(target))).st_dev
+    except OSError:
+        return False
+
+
+# ---------------------------------------------------------------- planning
+
+
+def shots(items: list[Media]) -> list[list[Media]]:
+    """items in order, with files of the same shot together: a RAW and its JPEG, or an iPhone photo and its video."""
+    result: list[list[Media]] = []
+    latest: dict[tuple[Path, str], list[Media]] = {}
+    for media in items:
+        place = (media.path.parent, names.key(media.path.stem))
+        shot = latest.get(place)
+        if shot and media.path.suffix.lower() not in {m.path.suffix.lower() for m in shot}:
+            first = shot[0].taken
+            if first is None or media.taken is None or abs((media.taken - first).total_seconds()) <= 5:
+                shot.append(media)
+                continue
+        latest[place] = [media]
+        result.append(latest[place])
+    return result
+
+
+def _sidecars(media: Media, stem: str, listings: dict[Path, list[str]]) -> list[tuple[Path, str]]:
+    """The files that go along with media, and their new names."""
+    folder = media.path.parent
+    if folder not in listings:
+        listings[folder] = [n for n in list_dir(folder)[1] if os.path.splitext(n)[1].lower() in SIDECAR_TYPES]
+    found = []
+    for name in listings[folder]:
+        base, ending = os.path.splitext(name)
+        if names.key(base) == names.key(media.path.name):
+            found.append((folder / name, f"{stem}{media.path.suffix.lower()}{ending.lower()}"))
+        elif names.key(base) == names.key(media.path.stem):
+            found.append((folder / name, f"{stem}{ending.lower()}"))
+    return found
+
+
+def plan_event(
+    folder: Path,
+    title: str,
+    start,
+    end,
+    new: list[Media],
+    existing: list[Media] | None = None,
+    copy: bool = False,
+    rename_all: bool = False,
+) -> list[Move]:
+    """Put new files in an event's folder, numbered in the order they were taken.
+
+    If the event's files already have this app's names, they're all numbered again, together. Files
+    named otherwise keep their names, unless rename_all, and the new ones are numbered after them.
+    """
+    existing = list(existing or [])
+    numbers = {media: names.file_number(media.path.stem, title) for media in existing}
+    ours = [m for m in existing if numbers[m] is not None]
+    together = rename_all or len(ours) == len(existing)
+
+    ordered: list[tuple[tuple, Media]] = []
+    if together:
+        before = datetime.min
+        for media in sorted(existing, key=lambda m: (numbers[m] is None, numbers[m] or 0, natural_key(m.path.name))):
+            before = media.usable_date or before  # one without a date stays after the one it was after
+            ordered.append(((before, 0, numbers[media] or 0, natural_key(media.path.name)), media))
+    for media in new:
+        ordered.append(((media.usable_date or datetime.max, 1, 0, natural_key(media.path.name)), media))
+    ordered.sort(key=lambda item: item[0])
+
+    first = 1 if together else max((numbers[m] or 0 for m in ours), default=0) + 1
+    grouped = shots([media for _, media in ordered])
+    digits = names.digits_for(first + len(grouped) - 1)
+    limit = names.title_limit(len(str(folder)), digits)
+    old = set(existing)
+    listings: dict[Path, list[str]] = {}
+    moves: list[Move] = []
+    before_day = None
+    for number, shot in enumerate(grouped, first):
+        own_day = next((m.usable_date.date() for m in shot if m.usable_date), None)
+        # one without a date gets that of the one before it, so that sorting by name keeps the order
+        day = own_day or before_day or start if (start is None or end is not None) else start
+        before_day = day
+        stem = names.file_stem(title, day, number, digits, limit)
+        for media in shot:
+            kind = COPY if copy and media not in old else MOVE
+            wanted = [(media.path, stem + media.path.suffix.lower()), *_sidecars(media, stem, listings)]
+            for source, name in wanted:
+                if source != folder / name and all(m.source != source for m in moves[-8:]):
+                    moves.append(Move(source, folder / name, kind))
+    return moves
+
+
+# ---------------------------------------------------------------- doing
+
+
+def rename_new(source: Path, target: Path) -> None:
+    """Rename, but never over something else. OSError with EXDEV when target is on another disk."""
+    if exists(target):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
+    if os.name != "nt" and not os.path.isdir(source):
+        try:  # unlike rename, link refuses to replace a file that appeared in the meantime
+            os.link(source, target)
+        except OSError as exc:
+            if exc.errno in (errno.EXDEV, errno.EEXIST):
+                raise
+        else:
+            os.unlink(source)
+            return
+    os.rename(sys_path(source), sys_path(target))
+
+
+def remove(path: Path) -> None:
+    try:
+        os.unlink(sys_path(path))
+    except PermissionError:  # read-only, as on some cards
+        os.chmod(sys_path(path), stat.S_IWRITE | stat.S_IREAD)
+        os.unlink(sys_path(path))
+
+
+def copy_checked(source: Path, target: Path, stop: Stop = never) -> None:
+    """Copy source to target, and compare what was written with it."""
+    if exists(target):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
+    part = target.with_name(f"{PART_PREFIX}{uuid.uuid4().hex[:12]}")
+    digest = hashlib.sha256()
+    try:
+        with open(sys_path(source), "rb") as reader, open(sys_path(part), "xb") as writer:
+            while chunk := reader.read(CHUNK):
+                if stop():
+                    raise Stopped
+                digest.update(chunk)
+                writer.write(chunk)
+            writer.flush()
+            os.fsync(writer.fileno())
+        if full_hash(part, stop) != digest.hexdigest():
+            raise OSError(errno.EIO, "The copy doesn't match the original")
+        shutil.copystat(sys_path(source), sys_path(part))
+        rename_new(part, target)
+    except BaseException:
+        if exists(part):
+            remove(part)
+        raise
+
+
+def transfer(source: Path, target: Path, kind: str, stop: Stop = never) -> None:
+    if kind == COPY:
+        copy_checked(source, target, stop)
+        return
+    try:
+        rename_new(source, target)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV or kind == FOLDER:
+            raise
+        copy_checked(source, target, stop)
+        remove(source)
+
+
+def in_steps(moves: list[Move]) -> list[Move]:
+    """moves in an order where each target is free by the time it's needed, through temporary names if it must."""
+    files = [m for m in moves if m.kind != FOLDER]
+    steps: list[Move] = []
+    holders = {path_key(m.source): m for m in files if m.kind != COPY}
+    waiting_for: dict[str, list[Move]] = {}
+    ready: list[Move] = []
+    for move in files:
+        if path_key(move.target) in holders:
+            waiting_for.setdefault(path_key(move.target), []).append(move)
+        else:
+            ready.append(move)
+    ready.reverse()
+    left = {id(m): m for m in files}
+
+    def run() -> None:
+        while ready:
+            move = ready.pop()
+            if left.pop(id(move), None) is None:
+                continue
+            steps.append(move)
+            if move.kind != COPY:
+                ready.extend(waiting_for.pop(path_key(move.source), []))
+
+    run()
+    while left:  # only circles are left, such as two files that swap names
+        move = next(m for m in left.values() if m.kind != COPY)
+        del left[id(move)]
+        swap = move.source.with_name(f"{SWAP_PREFIX}{uuid.uuid4().hex[:12]}")
+        steps.append(Move(move.source, swap))
+        final = Move(swap, move.target, move.kind)
+        ready.extend(waiting_for.pop(path_key(move.source), []))
+        if final_waits := path_key(move.target) in {path_key(m.source) for m in left.values() if m.kind != COPY}:
+            waiting_for.setdefault(path_key(move.target), []).append(final)
+            left[id(final)] = final
+        if not final_waits:
+            left[id(final)] = final
+            ready.insert(0, final)
+        run()
+    return steps + [m for m in moves if m.kind == FOLDER]
+
+
+@dataclass
+class Outcome:
+    """How a batch went."""
+
+    done: int = 0
+    failed: list[tuple[Path, str]] = field(default_factory=list)
+    stopped: bool = False
+    batch: Batch | None = None
+
+
+@dataclass
+class Batch:
+    """One batch in the history."""
+
+    file: Path
+    when: datetime
+    label: str
+    steps: list[tuple[str, str, str]]  # (kind, from, to)
+    made: list[str]  # folders it made
+    finished: bool
+    undone: datetime | None
+    undo_failed: int = 0
+
+    @property
+    def files(self) -> int:
+        return sum(kind != FOLDER and not to.rsplit("/", 1)[-1].startswith(SWAP_PREFIX) for kind, _, to in self.steps)
+
+
+class History:
+    """The batches done in an archive, in its .ordino/history folder: one file each, a line for each step."""
+
+    def __init__(self, archive: Archive) -> None:
+        self.archive = archive
+        self.folder = archive.data_folder / "history"
+
+    def batches(self) -> list[Batch]:
+        """The newest first."""
+        found = []
+        for file in sorted(self.folder.glob("*.jsonl"), reverse=True) if self.folder.is_dir() else []:
+            if batch := self.read(file):
+                found.append(batch)
+        return found
+
+    @staticmethod
+    def read(file: Path) -> Batch | None:
+        batch = None
+        try:
+            lines = file.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return None
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue  # the last line, cut short by a power cut
+            if "label" in entry:
+                batch = Batch(file, datetime.fromisoformat(entry["when"]), entry["label"], [], [], False, None)
+            elif batch is None:
+                return None
+            elif "made" in entry:
+                batch.made.append(entry["made"])
+            elif "kind" in entry:
+                batch.steps.append((entry["kind"], entry["from"], entry["to"]))
+            elif "finished" in entry:
+                batch.finished = True
+            elif "undone" in entry:
+                batch.undone = datetime.fromisoformat(entry["undone"])
+                batch.undo_failed = entry.get("failed", 0)
+        return batch
+
+    def next_to_undo(self) -> Batch | None:
+        """Only the last batch can be undone, as later ones may have moved its files on."""
+        return next((b for b in self.batches() if b.undone is None and b.steps), None)
+
+    # ---- doing a plan
+
+    def apply(self, plan: Plan, progress: Callable[[int, int], None] | None = None, stop: Stop = never) -> Outcome:
+        """Do the plan. A file that fails is reported and left where it was, and the rest go on."""
+        outcome = Outcome()
+        relative = self.archive.relative
+        self.folder.mkdir(parents=True, exist_ok=True)
+        _hide(self.archive.data_folder)
+        now = datetime.now()
+        file = self.folder / f"{now:%Y%m%d-%H%M%S-%f}-{uuid.uuid4().hex[:4]}.jsonl"
+        steps = in_steps(plan.moves)
+        emptied: set[Path] = set()
+        cleaned: list[Path] = []
+        swapped: dict[Path, Path] = {}
+        with open(file, "x", encoding="utf-8", newline="\n") as log:
+
+            def write(**entry: object) -> None:
+                log.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                log.flush()
+
+            write(label=plan.label, when=now.isoformat(timespec="seconds"), app=APP_VERSION)
+            os.fsync(log.fileno())
+
+            def make_folder(folder: Path) -> None:
+                missing = []
+                while not folder.exists():
+                    missing.append(folder)
+                    folder = folder.parent
+                for path in reversed(missing):
+                    write(made=relative(path))
+                    os.mkdir(sys_path(path))
+
+            folders_started = False
+            for number, move in enumerate(steps):
+                if stop() and not swapped:  # never stop with a file under a temporary name
+                    outcome.stopped = True
+                    break
+                if move.kind == FOLDER and not folders_started:
+                    folders_started = True
+                    cleaned += self._clean_up(emptied)
+                if move.kind == FOLDER and any(move.source == c or c in move.source.parents for c in cleaned):
+                    continue
+                try:
+                    make_folder(move.target.parent)
+                    write(kind=move.kind, **{"from": relative(move.source), "to": relative(move.target)})
+                    transfer(move.source, move.target, move.kind, stop if not swapped else never)
+                except Stopped:
+                    outcome.stopped = True
+                    break
+                except OSError as exc:
+                    outcome.failed.append((swapped.get(move.source, move.source), exc.strerror or str(exc)))
+                    if original := swapped.pop(move.source, None):
+                        try:
+                            rename_new(move.source, original)
+                        except OSError:
+                            outcome.failed.append((move.source, f"→ {original.name}"))
+                    continue
+                if move.target.name.startswith(SWAP_PREFIX):
+                    swapped[move.target] = move.source
+                else:
+                    swapped.pop(move.source, None)
+                    outcome.done += 1
+                if move.kind == MOVE:
+                    emptied.add(move.source.parent)
+                if progress:
+                    progress(number + 1, len(steps))
+            self._clean_up(emptied)
+            if not outcome.stopped:
+                write(finished=True)
+            os.fsync(log.fileno())
+        self._remember_dates(plan)
+        outcome.batch = self.read(file)
+        return outcome
+
+    def _remember_dates(self, plan: Plan) -> None:
+        targets = {move.source: move.target for move in plan.moves}
+        corrected = {}
+        for media in plan.corrected:
+            for path in (targets.get(media.path, media.path), media.path):
+                try:
+                    if media.fixed:
+                        corrected[f"{media.size}-{quick_hash(path, media.size)}"] = media.fixed
+                    break
+                except OSError:
+                    continue
+        self.archive.corrections.remember(corrected)
+
+    def _clean_up(self, folders: set[Path]) -> list[Path]:
+        """Remove event folders of the archive that a batch left empty. Undoing it makes them again."""
+        gone = []
+        for folder in sorted(folders, key=lambda p: len(p.parts), reverse=True):
+            while folder.is_relative_to(self.archive.root) and len(folder.relative_to(self.archive.root).parts) >= 3:
+                try:
+                    os.rmdir(sys_path(folder))  # only ever an empty one
+                except OSError:
+                    break
+                gone.append(folder)
+                folder = folder.parent
+        return gone
+
+    # ---- undoing
+
+    def undo(self, batch: Batch, progress: Callable[[int, int], None] | None = None) -> Outcome:
+        """Put everything back where it was, in the reverse order. Can be run again if some of it failed."""
+        outcome = Outcome(batch=batch)
+        for number, (kind, source_text, target_text) in enumerate(reversed(batch.steps)):
+            source, target = self.archive.absolute(source_text), self.archive.absolute(target_text)
+            try:
+                if self._undo_step(kind, source, target):
+                    outcome.done += 1
+            except OSError as exc:
+                outcome.failed.append((target, exc.strerror or str(exc)))
+            if progress:
+                progress(number + 1, len(batch.steps))
+        for made in reversed(batch.made):
+            try:
+                os.rmdir(sys_path(self.archive.absolute(made)))
+            except OSError:
+                pass  # something else is in it now
+        with open(batch.file, "a", encoding="utf-8", newline="\n") as log:
+            entry = {"undone": datetime.now().isoformat(timespec="seconds"), "failed": len(outcome.failed)}
+            log.write(json.dumps(entry) + "\n")
+        return outcome
+
+    @staticmethod
+    def _undo_step(kind: str, source: Path, target: Path) -> bool:
+        here, there = exists(target), exists(source)
+        if not here:
+            if there:
+                return False  # it was never done, or it's undone already
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(target))
+        if there and kind != FOLDER:  # a copy, or a move that couldn't remove the original
+            if os.path.samefile(sys_path(source), sys_path(target)):
+                if source.name != target.name:  # only its capitals changed
+                    os.rename(sys_path(target), sys_path(source))
+                return True
+            if full_hash(source) != full_hash(target):
+                raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(source))
+            remove(target)
+            return True
+        if kind == COPY:
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(source))  # it's the only one left
+        os.makedirs(sys_path(source.parent), exist_ok=True)
+        transfer(target, source, FOLDER if kind == FOLDER else MOVE)
+        return True
+
+
+def _hide(folder: Path) -> None:
+    if os.name == "nt":
+        import ctypes
+
+        try:
+            ctypes.windll.kernel32.SetFileAttributesW(str(folder), 0x2)
+        except (AttributeError, OSError):
+            pass
