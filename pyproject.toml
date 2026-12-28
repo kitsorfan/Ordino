@@ -11,12 +11,12 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Kitsos Orfanopoulos" }]
 requires-python = ">=3.10"
-dependencies = ["PySide6-Essentials>=6.8", "pillow>=12", "pi-heif>=1"]
+dependencies = ["PySide6-Essentials>=6.8", "PySide6-Addons>=6.8", "pillow>=12", "pi-heif>=1"]
 keywords = ["photo", "video", "sort", "organize", "archive", "rename", "exif"]
 
 [project.optional-dependencies]
 build = ["pyinstaller>=6.11", "cryptography>=44"]
-test = ["pytest>=8"]
+test = ["pytest>=8.2"]
 
 [project.gui-scripts]
 ordino = "ordino.app:main"

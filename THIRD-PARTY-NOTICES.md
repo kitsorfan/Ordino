@@ -27,6 +27,15 @@ The user interface is built with Qt 6 through PySide6.
 - The Qt and PySide6 libraries are included unmodified, as separate library files in the program's `_internal` folder. You may replace them with your own build of the same version.
 - Source code: <https://code.qt.io> and <https://download.qt.io/official_releases/QtForPython/>.
 
+## FFmpeg
+
+Reads the videos for their previews. It comes with Qt, whose Qt Multimedia uses it.
+
+- Copyright © the FFmpeg developers.
+- Licensed under the **GNU Lesser General Public License, version 2.1 or later**: here, version 3 (`LGPL-3.0.txt`). It's built without the parts that are under the GPL.
+- Its libraries (avcodec, avformat, avutil, swresample and swscale) are included unmodified, as separate library files in the program's `_internal` folder, which you may replace.
+- Source code: <https://ffmpeg.org/download.html>, and with Qt's changes: <https://code.qt.io>.
+
 ## Python
 
 The downloads contain the Python runtime and standard library.

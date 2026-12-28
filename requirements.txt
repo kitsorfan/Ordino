@@ -1,5 +1,6 @@
 # The app (ordino/) and its build (build.py).
 PySide6-Essentials>=6.8
+PySide6-Addons>=6.8  # plays the videos' previews
 pillow>=12  # reads the photos' dates and makes the thumbnails
 pi-heif>=1  # iPhone photos (.heic)
 cryptography>=44  # checks the signature of an update before the packaged app installs it

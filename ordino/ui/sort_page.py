@@ -59,10 +59,12 @@ from ..moves import COPY, FOLDER, Move, Outcome, Plan, before_renaming, check, p
 from .calendar import DateField, Days
 from .common import Task, Thumbnails, button, card, days_text, files_text, from_qdate, hint, open_path, to_qdate, when_text
 from .dialogs import ApplyDialog, FixDatesDialog
+from .preview import HoverPreview
 from .theme import theme
 from .viewer import Action, Viewer, view_folder
 
 MIME = "application/x-ordino-photos"
+PATH = Qt.ItemDataRole.UserRole + 1
 GAPS = (
     (3, N_("3 hours")),
     (8, N_("8 hours")),
@@ -111,6 +113,8 @@ class PhotoModel(QAbstractListModel):
             return media.path.name
         if role == Qt.ItemDataRole.UserRole:
             return media
+        if role == PATH:
+            return media.path
         if role == Qt.ItemDataRole.ToolTipRole:
             lines = [media.path.name, when_text(media.taken) if media.taken else tr("No date")]
             if media.camera:
@@ -142,6 +146,7 @@ class PhotoDelegate(QStyledItemDelegate):
     def __init__(self, thumbnails: Thumbnails, parent=None) -> None:
         super().__init__(parent)
         self.thumbnails = thumbnails
+        self.preview: HoverPreview | None = None
 
     def sizeHint(self, option, index) -> QSize:
         return self.CELL
@@ -161,7 +166,8 @@ class PhotoDelegate(QStyledItemDelegate):
             painter.setPen(QPen(QColor(look.accent), 1.5) if selected else Qt.PenStyle.NoPen)
             painter.drawRoundedRect(cell, 8, 8)
         frame = cell.adjusted(6, 6, -6, -24)
-        pixmap = self.thumbnails.get(media.path)
+        playing = self.preview.of(media.path) if self.preview else None
+        pixmap = playing.picture if playing else self.thumbnails.get(media.path)
         if pixmap:
             size = pixmap.size().scaled(frame.size(), Qt.AspectRatioMode.KeepAspectRatio)
             place = QRect(0, 0, size.width(), size.height())
@@ -175,7 +181,11 @@ class PhotoDelegate(QStyledItemDelegate):
             painter.setPen(QColor(look.muted))
             if not media.is_video:
                 painter.drawText(frame, Qt.AlignmentFlag.AlignCenter, media.path.suffix[1:].upper())
-        if media.is_video:
+        if playing:  # how far it is, along the bottom
+            line = QRect(place.left(), place.bottom() - 2, place.width(), 3)
+            painter.fillRect(line, QColor(0, 0, 0, 120))
+            painter.fillRect(QRect(line.topLeft(), QSize(round(line.width() * playing.progress), 3)), QColor(look.accent))
+        elif media.is_video:
             middle = frame.center()
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(0, 0, 0, 130))
@@ -370,7 +380,9 @@ class SortPage(QWidget):
         self.model = PhotoModel(self.thumbnails, self)
         self.grid = QListView()
         self.grid.setModel(self.model)
-        self.grid.setItemDelegate(PhotoDelegate(self.thumbnails, self.grid))
+        delegate = PhotoDelegate(self.thumbnails, self.grid)
+        self.grid.setItemDelegate(delegate)
+        self.preview_on_hover = delegate.preview = HoverPreview(self.grid, self.thumbnails, PATH)
         self.grid.setViewMode(QListView.ViewMode.IconMode)
         self.grid.setResizeMode(QListView.ResizeMode.Adjust)
         self.grid.setMovement(QListView.Movement.Static)
@@ -605,6 +617,7 @@ class SortPage(QWidget):
         self._run(work, self._added)
 
     def _run(self, work, then) -> None:
+        self.preview_on_hover.stop()  # it may be about to move
         self.task = Task(work, self)
         for bar in (self.busy, self.empty_progress):
             bar.setRange(0, 0)
@@ -997,6 +1010,7 @@ class SortPage(QWidget):
         """Show a photo of the event over the whole window: that one, or the one selected."""
         if not self.model.items or self.task:
             return
+        self.preview_on_hover.stop()
         if row is None:
             current = self.grid.currentIndex()
             selected = self.grid.selectionModel().isSelected(current) if current.isValid() else False
@@ -1354,6 +1368,7 @@ class SortPage(QWidget):
 
     def _show_plans(self, plans: list[PlanFor]) -> None:
         """Check and apply one archive after the other. Going back leaves that one and the rest for later."""
+        self.preview_on_hover.stop()
         total, done = Outcome(), []
         for number, (archive, plan, problems) in enumerate(plans, 1):
             step = tr("{n} of {total}", n=number, total=len(plans)) if len(plans) > 1 else ""
@@ -1387,6 +1402,7 @@ class SortPage(QWidget):
         return any(g.target for g in self.groups)
 
     def close_work(self) -> None:
+        self.preview_on_hover.stop()
         if self.task:
             self.task.stop()
             self.task.wait()

@@ -125,7 +125,10 @@ class Thumbnails(QObject):
 
     def _on_ready(self, path: Path, image: QImage | None, *_) -> None:
         self._asked.discard(path)
-        self._kept[path] = QPixmap.fromImage(image) if image else None
+        self.keep(path, QPixmap.fromImage(image) if image else None)
+
+    def keep(self, path: Path, picture: QPixmap | None) -> None:
+        self._kept[path] = picture
         while len(self._kept) > 600:
             self._kept.popitem(last=False)
         self.changed.emit(path)

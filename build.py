@@ -72,6 +72,11 @@ DEB_DEPENDS = [
     "libxcb-render-util0",
     "libxcb-shape0",
     "libxcb-xkb1",
+    # and to play the videos' previews
+    "libpulse0",
+    "libva2",
+    "libva-drm2",
+    "libxrandr2",
 ]
 # Python packages whose license files go out with the app.
 LICENSED_PACKAGES = ("PySide6-Essentials", "shiboken6", "pyinstaller", "cryptography", "cffi", "pillow", "pi-heif")
