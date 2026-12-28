@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0] - 2026-12-28
+
+- **See a photo large**, over the whole window. Go through an event with the arrow keys, and split it or leave photos out while you look. An event that's in the archive already can be looked through too.
+- **Events of many days**, such as a renovation: choose several suggestions together, even with other events in between. When more photos come later, the event gets longer and its folder is renamed to match.
+- **See what's there already.** All the events the archive has for that month are listed next to the new photos, the closest first, and not only those of the days around them. The calendar marks the days that have events, and names them when you point at one.
+- **The calendar shows every day.** The days from 10 on and the names of the weekdays were blank.
+- Scrolling over a date doesn't change it any more.
+
 ## [1.0.0] - 2026-12-27
 
 The first release.
@@ -14,4 +22,5 @@ The first release.
 - **Everything can be undone.** You see every new name before anything happens, nothing is overwritten, and History puts back whole batches.
 - In English and Greek, light and dark, for Windows and Linux.
 
+[1.1.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.1.0
 [1.0.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.0.0
