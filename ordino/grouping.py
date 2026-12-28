@@ -43,7 +43,8 @@ def natural_key(name: str) -> list:
 
 
 def order_key(media: Media):
-    return (media.taken or datetime.max, natural_key(media.path.name))
+    """In the order they were taken, and those without a sure date last, as in the event's folder."""
+    return (media.usable_date or datetime.max, natural_key(media.path.name))
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,14 @@ class Target:
     start: date | None = None  # None for a general topic
     end: date | None = None
     archive: Path | None = None  # the root of the one it's in
+    was: Path | None = None  # its folder now, if it gets other dates as well
+
+    def same_event(self, other: Target) -> bool:
+        return self.archive == other.archive and names.key(str(self.was or self.folder)) == names.key(str(other.was or other.folder))
+
+    def covers(self, days: tuple[date, date] | None) -> bool:
+        """Whether its dates are right for photos of those days. A topic's always are."""
+        return not self.start or not days or (self.start <= days[0] and days[1] <= (self.end or self.start))
 
 
 @dataclass(eq=False)
@@ -72,16 +81,18 @@ class Group:
     def sort(self) -> None:
         self.items.sort(key=order_key)
 
-    def _when(self, media: Media) -> datetime | None:
-        return media.usable_date if self.folder else media.taken
+    @property
+    def _times(self) -> list[datetime]:
+        sure = [m.usable_date for m in self.items if m.usable_date]
+        return sure or [m.taken for m in self.items if m.taken and not self.folder]
 
     @property
     def first(self) -> datetime | None:
-        return min(filter(None, map(self._when, self.items)), default=None)
+        return min(self._times, default=None)
 
     @property
     def last(self) -> datetime | None:
-        return max(filter(None, map(self._when, self.items)), default=None)
+        return max(self._times, default=None)
 
     @property
     def days(self) -> tuple[date, date] | None:
@@ -135,6 +146,17 @@ def suggest(items: list[Media], gap: timedelta = DEFAULT_GAP, by_folder: bool = 
     return groups
 
 
+def join(groups: list[Group]) -> Group:
+    """One group of several, which may be days apart. It's called what the first one with a name is."""
+    lead = next((g for g in groups if g.target), None) or next((g for g in groups if g.name), groups[0])
+    made = Group([m for g in groups for m in g.items], any(g.dated for g in groups), target=lead.target, folder=lead.folder, name=lead.name)
+    made.sort()
+    if any(g.named_days for g in groups):
+        days = [g.days for g in groups if g.dated and g.days]
+        made.named_days = (min(start for start, _ in days), max(end for _, end in days))
+    return made
+
+
 def put_back(groups: list[Group], items: list[Media], gap: timedelta = DEFAULT_GAP, by_folder: bool = False) -> list[Group]:
     """Take items, whose dates changed, out of the groups, and into the ones they now belong in."""
     moved = set(items)
@@ -154,9 +176,8 @@ def put_back(groups: list[Group], items: list[Media], gap: timedelta = DEFAULT_G
             if not new.dated:
                 home = group
                 break
-            if not (group.first and group.last and new.first and new.last):
-                continue
-            if new.first - gap <= group.last and new.last + gap >= group.first:
+            # Near one of its photos, and not only between them: an event of many days has others in the middle.
+            if new.first and new.last and any(new.first - gap <= m.taken <= new.last + gap for m in group.items if m.usable_date and m.taken):
                 home = group
                 break
         if home:

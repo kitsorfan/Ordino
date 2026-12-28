@@ -182,6 +182,14 @@ class Archive:
     def event_path(self, title: str, start: date, end: date | None = None) -> Path:
         return self.month_path(start) / names.event_folder(title, start, end)
 
+    def renamed_path(self, folder: Path, title: str, start: date, end: date | None = None) -> Path:
+        """Where an event's folder goes with these dates: it stays in its month, if the event was on then."""
+        month, last = names.month_of_folder(folder.parent.name), end or start
+        name = names.event_folder(title, start, end)
+        if month is None or month in (start.month, last.month) and folder.parent.parent.name in (str(start.year), str(last.year)):
+            return folder.parent / name
+        return self.month_path(start) / name
+
     # ---- finding events
 
     def near(self, day: date, within: int = 10) -> list[Event]:
@@ -190,6 +198,12 @@ class Archive:
         dated.sort(key=lambda e: (e.days_from(day), e.start))
         undated = [e for e in self.events if not e.general and not e.start and (e.year, e.month) == (day.year, day.month)]
         return dated + undated
+
+    def called(self, title: str, day: date, within: int = 90) -> list[Event]:
+        """The events with that name not long before or after a day, the closest first."""
+        wanted = names.key(names.clean(title))
+        found = [e for e in self.events if not e.general and e.start and e.days_from(day) <= within and names.key(e.title) == wanted]
+        return sorted(found, key=lambda e: e.days_from(day))
 
     def topics(self, year: int) -> list[Event]:
         """The general topics of a year. In an archive without months, the years' own folders are that."""

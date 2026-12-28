@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -38,6 +39,8 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QRadioButton,
+    QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QStyle,
@@ -53,7 +56,7 @@ from ..dupes import mark_duplicates
 from ..grouping import Group, Target
 from ..i18n import N_, ntr, tr
 from ..library import Archive, Event, list_dir, walk_media
-from ..moves import COPY, Move, Outcome, Plan, check, plan_event
+from ..moves import COPY, FOLDER, Move, Outcome, Plan, before_renaming, check, plan_event
 from .common import Task, Thumbnails, button, card, days_text, files_text, from_qdate, hint, open_path, to_qdate, when_text
 from .dialogs import ApplyDialog, FixDatesDialog
 from .theme import theme
@@ -204,6 +207,7 @@ class GroupList(QListWidget):
     def __init__(self) -> None:
         super().__init__()
         self.setAcceptDrops(True)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setIconSize(QSize(52, 52))
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setWordWrap(True)
@@ -245,7 +249,10 @@ class SortPage(QWidget):
         self.groups: list[Group] = []
         self.task: Task | None = None
         self.waiting: list[Path] = []
-        self.existing: Event | None = None  # the event picked from the list, if the form still says the same
+        self.together: Group | None = None  # the suggestions chosen, as the one event they'd be, when they're several
+        self.existing: Event | Group | None = None  # the event picked from the list, if the form still says the same
+        self._shown: set[Group] = set()  # what the form was filled for
+        self._given = ""  # the name it was filled with, to know one that was typed
         self._filling = False
         self.setAcceptDrops(True)
 
@@ -331,9 +338,10 @@ class SortPage(QWidget):
         left_layout.setContentsMargins(8, 12, 8, 8)
         left_layout.addWidget(QLabel("  " + tr("Suggested events"), objectName="fieldLabel"))
         self.group_list = GroupList()
-        self.group_list.currentRowChanged.connect(self._group_chosen)
+        self.group_list.itemSelectionChanged.connect(self._group_chosen)
         self.group_list.dropped.connect(self._dropped_on)
         left_layout.addWidget(self.group_list)
+        left_layout.addWidget(hint(tr("Hold Ctrl and click to choose several: they become one event.")))
         split.addWidget(left)
 
         middle = card()
@@ -345,7 +353,7 @@ class SortPage(QWidget):
         tools.setSpacing(6)
         self.btn_new = button(tr("New event"), self.new_group, tr("Make an event of the selected photos."))
         self.btn_split = button(tr("Split here"), self.split_here, tr("The selected photo and all after it become another event."))
-        self.btn_join = button(tr("Join with previous"), self.join_previous, tr("Add all of these to the event above."))
+        self.btn_join = button("", self.join)
         self.btn_dates = button(tr("Correct dates…"), self.fix_dates, tr("For the selected photos, or for a camera whose clock was wrong."))
         self.btn_include = button(tr("Sort them anyway"), self.include_duplicates, tr("Treat the selected duplicates like the other photos."))
         self.btn_remove = button(tr("Leave out"), self.remove_selected, tr("Take the selected photos off this list. The files stay where they are."))
@@ -400,8 +408,17 @@ class SortPage(QWidget):
 
     def _build_form(self) -> QWidget:
         form = card()
-        layout = QVBoxLayout(form)
-        layout.setContentsMargins(16, 12, 16, 14)
+        outer = QVBoxLayout(form)
+        outer.setContentsMargins(16, 12, 6, 14)
+        outer.setSpacing(8)
+        scroll = QScrollArea(objectName="settingsScroll")  # for a low window: what's under it is always in sight
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        fields = QWidget(objectName="settingsBody")
+        scroll.setWidget(fields)
+        outer.addWidget(scroll, 1)
+        layout = QVBoxLayout(fields)
+        layout.setContentsMargins(0, 0, 10, 0)
         layout.setSpacing(8)
         layout.addWidget(QLabel(tr("Which event is it?"), objectName="sectionTitle"))
         kinds = QHBoxLayout()
@@ -431,14 +448,27 @@ class SortPage(QWidget):
         self.several.toggled.connect(self._form_changed)
         layout.addWidget(self.several)
         layout.addWidget(self.end)
+        self.btn_within = button("", self.choose_within, tr("Choose the other suggested events from those days as well, to make one event of them all."))
+        layout.addWidget(self.btn_within)
 
         self.near_label = QLabel(objectName="fieldLabel", wordWrap=True)
         layout.addWidget(self.near_label)
         self.near = QListWidget()
         self.near.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.near.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.near.setMinimumHeight(96)
+        self.near.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)  # what the rest leaves
         self.near.itemClicked.connect(self._existing_chosen)
         layout.addWidget(self.near, 1)
+        self.longer = QCheckBox()
+        self.longer.setToolTip(tr("The event gets these photos' days as well, and its folder is renamed to match. Off: its folder's name stays as it is."))
+        self.longer.toggled.connect(lambda _: self._filling or self._form_look())
+        layout.addWidget(self.longer)
 
+        layout = QVBoxLayout()
+        layout.setContentsMargins(0, 0, 10, 0)
+        layout.setSpacing(8)
+        outer.addLayout(layout)
         layout.addWidget(QLabel(tr("Name"), objectName="fieldLabel"))
         self.title = QLineEdit()
         self.title.setPlaceholderText(tr("Such as: Odysseus's birthday"))
@@ -637,9 +667,14 @@ class SortPage(QWidget):
     # ---------------------------------------------------------------- the list of groups
 
     @property
+    def chosen_groups(self) -> list[Group]:
+        rows = sorted(index.row() for index in self.group_list.selectedIndexes())
+        return [self.groups[row] for row in rows if row < len(self.groups)]
+
+    @property
     def group(self) -> Group | None:
-        row = self.group_list.currentRow()
-        return self.groups[row] if 0 <= row < len(self.groups) else None
+        """The suggestion that's shown, or what several would be together."""
+        return self.together or next(iter(self.chosen_groups), None)
 
     def _group_title(self, group: Group) -> str:
         if group.duplicates:
@@ -651,11 +686,12 @@ class SortPage(QWidget):
         return tr("No date")
 
     def _refresh_list(self, select: int | Group | None = None) -> None:
-        """Show the groups again, with one of them chosen."""
+        """Show the groups again, with one of them chosen, or the same ones as before."""
         if select is None:
-            select = self.group_list.currentRow()
-        if isinstance(select, Group):
-            select = self.groups.index(select) if select in self.groups else 0
+            row = self.group_list.currentRow()
+            chosen = [self.groups.index(g) for g in self._shown if g in self.groups] or [row]
+        else:
+            chosen = [self.groups.index(select) if select in self.groups else 0 if isinstance(select, Group) else select]
         self.group_list.blockSignals(True)
         self.group_list.clear()
         for group in self.groups:
@@ -673,11 +709,13 @@ class SortPage(QWidget):
             if group.target:
                 item.setForeground(QColor(theme().success))
             self.group_list.addItem(item)
-        self.group_list.blockSignals(False)
         self.stack.setCurrentIndex(1 if self.items else 0)
         if self.groups:
-            self.group_list.setCurrentRow(max(0, min(select, len(self.groups) - 1)))
-        self._group_chosen(self.group_list.currentRow())
+            self.group_list.setCurrentRow(max(0, min(min(chosen), len(self.groups) - 1)))
+            for row in chosen if len(chosen) > 1 else []:
+                self.group_list.item(row).setSelected(True)
+        self.group_list.blockSignals(False)
+        self._group_chosen()
 
     def _archive_of(self, group: Group) -> Archive:
         assert group.target and group.target.archive
@@ -708,7 +746,20 @@ class SortPage(QWidget):
             if first and first.path == path and (item := self.group_list.item(row)):
                 item.setIcon(self._cover(group))
 
-    def _group_chosen(self, _row: int) -> None:
+    def _group_chosen(self) -> None:
+        chosen = self.chosen_groups
+        if not chosen and self.groups:  # Ctrl and a click on the only one
+            self.group_list.setCurrentRow(max(0, self.group_list.currentRow()))
+            chosen = self.chosen_groups
+        if len(chosen) > 1 and chosen[-1].duplicates:  # they're in the archive already
+            self.group_list.blockSignals(True)
+            self.group_list.item(len(self.groups) - 1).setSelected(False)
+            self.group_list.blockSignals(False)
+            chosen.pop()
+        now = set(chosen)
+        more = bool(self._shown) and (self._shown < now or now < self._shown and len(now) > 1)
+        self._shown = now
+        self.together = self._as_one(chosen) if len(chosen) > 1 else None
         group = self.group
         wanted = self._archive_of(group) if group and group.target else self.picked
         if wanted and wanted is not self.archive:
@@ -718,8 +769,10 @@ class SortPage(QWidget):
         if group:
             name = f"{group.name} · " if group.name and not group.target else ""
             text = f"{name}{self._group_title(group)} · {files_text(len(group.items))}"
+            if self.together:
+                text = ntr("{n} chosen", "{n} chosen", len(chosen)) + f": {text}"
             self.summary.setText(text)
-            self._fill_form(group)
+            self._fill_form(group, keep=more)
         self._refresh_buttons()
 
     def selected(self) -> list[Media]:
@@ -730,10 +783,12 @@ class SortPage(QWidget):
         group, chosen = self.group, len(self.grid.selectionModel().selectedIndexes())
         free = self.task is None and group is not None
         twins = bool(group and group.duplicates)
-        row = self.group_list.currentRow()
+        several = len(self.chosen_groups) if self.together else 0
         self.btn_new.setEnabled(free and not twins and 0 < chosen < len(self.model.items))
-        self.btn_split.setEnabled(free and not twins and chosen > 0 and self._first_selected() > 0)
-        self.btn_join.setEnabled(free and not twins and row > 0)
+        self.btn_split.setEnabled(free and not twins and not several and chosen > 0 and self._first_selected() > 0)
+        self.btn_join.setEnabled(free and not twins and (several > 0 or self.group_list.currentRow() > 0))
+        self.btn_join.setText(ntr("Join the {n} chosen", "Join the {n} chosen", several) if several else tr("Join with previous"))
+        self.btn_join.setToolTip(tr("Make one event of them.") if several else tr("Add all of these to the event above."))
         self.btn_dates.setEnabled(free and not twins)
         self.btn_include.setVisible(twins)
         self.btn_include.setEnabled(free)
@@ -775,16 +830,16 @@ class SortPage(QWidget):
         chosen, group = self.selected(), self.group
         if not chosen or not group:
             return
-        group.items = [m for m in group.items if m not in chosen]
+        self._take_out(chosen)
         self._now_in(chosen, None)
         made = Group(chosen, dated=any(m.taken for m in chosen))
-        self.groups = [g for g in [*self.groups, made] if g.items]
+        self.groups.append(made)
         self._reorder()
         self._refresh_list(select=made)
 
     def split_here(self) -> None:
         group, row = self.group, self._first_selected()
-        if not group or not row:
+        if not group or not row or self.together:
             return
         rest = Group(group.items[row:], name=group.name)
         self._now_in(rest.items, None)
@@ -793,15 +848,49 @@ class SortPage(QWidget):
         self.groups.insert(self.groups.index(group) + 1, rest)
         self._refresh_list(select=rest)
 
-    def join_previous(self) -> None:
-        row, group = self.group_list.currentRow(), self.group
-        if row > 0 and group:
-            before = self.groups[row - 1]
-            before.items += group.items
-            self._now_in(group.items, before.folder)
-            before.sort()
-            self.groups.remove(group)
-            self._refresh_list(select=before)
+    def join(self) -> None:
+        """Make one event of the suggestions chosen, or of the only one and the one above it."""
+        chosen, row = self.chosen_groups, self.group_list.currentRow()
+        if len(chosen) == 1 and row > 0:
+            chosen = self.groups[row - 1 : row + 1]
+        if len(chosen) > 1 and not any(g.duplicates for g in chosen):
+            self._refresh_list(select=self._join(chosen))
+
+    def _as_one(self, groups: list[Group]) -> Group:
+        """What groups would be together. If one has its event already, that gets the others' days too."""
+        made = grouping.join(groups)
+        if made.target and all(g.target.covers(g.days) for g in groups if g.target):
+            made.target = self._stretched(made.target, made.days)
+        return made
+
+    def _join(self, groups: list[Group]) -> Group:
+        made = self._as_one(groups)
+        self._now_in(made.items, made.folder)
+        self.groups[self.groups.index(groups[0])] = made
+        self.groups = [g for g in self.groups if g not in groups]
+        self._reorder()
+        return made
+
+    def _stretched(self, target: Target, days: tuple[date, date] | None) -> Target:
+        """target with those days in it as well. An event that's in the archive has its folder renamed for it."""
+        if not target.start or not days or target.covers(days):
+            return target
+        archive = self.archives[target.archive] if target.archive else self.archive
+        assert archive is not None
+        start, end = min(target.start, days[0]), max(target.end or target.start, days[1])
+        there = target.was or target.folder
+        event = next((e for e in archive.events if e.path == there), None)
+        if event is None:
+            return replace(target, folder=archive.event_path(target.title, start, end), start=start, end=end)
+        if not (event.start and event.parsed.sure):  # its folder doesn't say when it was
+            return replace(target, start=start, end=end)
+        return replace(target, folder=archive.renamed_path(there, target.title, start, end), start=start, end=end, was=there)
+
+    def _take_out(self, items: list[Media]) -> None:
+        gone = set(items)
+        for group in self.groups:
+            group.items = [m for m in group.items if m not in gone]
+        self.groups = [g for g in self.groups if g.items]
 
     @staticmethod
     def _now_in(items: list[Media], folder: Path | None) -> None:
@@ -814,19 +903,21 @@ class SortPage(QWidget):
         self.groups = grouping.in_order([g for g in self.groups if not g.duplicates]) + twins
 
     def _dropped_on(self, row: int) -> None:
-        if 0 <= row < len(self.groups) and row != self.group_list.currentRow():
+        if 0 <= row < len(self.groups):
             self.move_to(self.groups[row])
 
     def move_to(self, target: Group) -> None:
-        chosen, group = self.selected(), self.group
+        chosen, group = [m for m in self.selected() if m not in target.items], self.group
         if not chosen or not group or target.duplicates or group.duplicates:
             return
-        group.items = [m for m in group.items if m not in chosen]
+        right = target.target is not None and target.target.covers(target.days)
+        self._take_out(chosen)
         target.items += chosen
         self._now_in(chosen, target.folder)
         target.sort()
-        self.groups = [g for g in self.groups if g.items]
-        self._refresh_list(select=group if group.items else target)
+        if target.target and right:
+            target.target = self._stretched(target.target, target.days)
+        self._refresh_list(select=None if self._shown & set(self.groups) else target)
 
     def include_duplicates(self) -> None:
         chosen = self.selected() or list(self.model.items)
@@ -894,7 +985,10 @@ class SortPage(QWidget):
         long = group.folder and group.days and (group.days[1] - group.days[0]).days > 60
         return bool(long or (self.archive and self.archive.by_topic))
 
-    def _fill_form(self, group: Group) -> None:
+    def _fill_form(self, group: Group, keep: bool = False) -> None:
+        """Describe group's event. With keep, it's what was chosen before and more, so what was typed stays."""
+        keep = keep and self.title.text() != self._given
+        typed = (self.title.text(), self.existing, from_qdate(self.end.date()) if self.several.isChecked() else None) if keep else None
         self._filling = True
         self.existing = None
         days = group.days
@@ -904,7 +998,7 @@ class SortPage(QWidget):
             saved = Counter(m.modified.date() for m in group.items).most_common(1)[0][0]
             days = (saved, saved)
             note = tr("None of these has a sure date. This is when the files were saved: check it.")
-        elif group.folder and undated and undated < len(group.items):
+        elif group.dated and undated and undated < len(group.items):
             note = ntr("{n} has no sure date, and goes last.", "{n} have no sure date, and go last.", undated)
         elif not days or not group.dated:  # never offer a date that can't be right: rather that of the sure photos
             sure = [g.days for g in self.groups if g.dated and g.days and g is not group]
@@ -912,19 +1006,25 @@ class SortPage(QWidget):
         self.date_note.setText(note)
         self.date_note.setVisible(bool(note))
         target = group.target
-        self.is_topic.setChecked(target.start is None if target else self._probably_topic(group))
-        self.is_event.setChecked(not self.is_topic.isChecked())
+        if not typed:
+            self._given = target.title if target else group.name
+            self.is_topic.setChecked(target.start is None if target else self._probably_topic(group))
+            self.is_event.setChecked(not self.is_topic.isChecked())
         start = target.start if target and target.start else days[0]
         end = (target.end if target else days[1]) or start
+        if typed and typed[2] and not target:
+            end = max(end, typed[2])
         self.start.setDate(to_qdate(start))
         self.end.setDate(to_qdate(max(start, end)))
         self.several.setChecked(end > start)
-        self.title.setText(target.title if target else group.name)
+        self.title.setText(typed[0] if typed else self._given)
         self._filling = False
         self._form_changed()
-        if target and self.archive:
-            self.existing = next((e for e in self.archive.events if e.path == target.folder), None)
-            self._form_look()
+        if typed and typed[1] and not (isinstance(typed[1], Group) and typed[1] in self._shown):
+            self._pick(typed[1])
+        elif target and self.archive and names.key(self.title.text()) == names.key(target.title):
+            if event := next((e for e in self.archive.events if e.path == (target.was or target.folder)), None):
+                self._pick(event, longer=target.was is not None or target.covers(group.days))
 
     def _kind_changed(self) -> None:
         self._form_changed()
@@ -942,7 +1042,18 @@ class SortPage(QWidget):
             return
         day = from_qdate(self.start.date())
         topic = self.is_topic.isChecked()
-        events = self.archive.topics(day.year) if topic else self.archive.near(day)
+        for group in self._ready_near(day, topic):  # not in the archive yet, but it's where this one may belong
+            assert group.target is not None
+            when = "" if topic or not group.target.start else f"{days_text(group.target.start, group.target.end)} · "
+            item = QListWidgetItem(f"✓ {when}{group.target.title}")
+            item.setData(Qt.ItemDataRole.UserRole, group)
+            item.setToolTip(tr("You chose this event for other photos just now."))
+            item.setForeground(QColor(theme().success))
+            self.near.addItem(item)
+        if topic:
+            events = self.archive.topics(day.year)
+        else:  # first those with the name typed, as the photos of a long event come in little by little
+            events = list(dict.fromkeys([*self.archive.called(self.title.text(), day), *self.archive.near(day)]))
         for event in events:
             text = event.title if topic or not event.start else f"{days_text(event.start, event.parsed.end)} · {event.title}"
             item = QListWidgetItem(text)
@@ -954,23 +1065,80 @@ class SortPage(QWidget):
                 item.setFont(font)
             self.near.addItem(item)
 
+    def _ready_near(self, day: date, topic: bool) -> list[Group]:
+        """The other groups whose event is chosen, but not applied yet, if it's around then in this archive."""
+        assert self.archive is not None
+        found = []
+        for group in self.groups:
+            target = group.target
+            if not target or group in self._shown or target.archive != self.archive.root or topic != (target.start is None):
+                continue
+            if target.start:
+                away = (target.start - day).days if day < target.start else (day - (target.end or target.start)).days
+                if away <= 60:
+                    found.append((away, group))
+            elif target.folder.is_relative_to(self.archive.year_path(day.year)):
+                found.append((0, group))
+        return [group for _, group in sorted(found, key=lambda pair: pair[0])]
+
     def _existing_chosen(self, item: QListWidgetItem) -> None:
-        event: Event = item.data(Qt.ItemDataRole.UserRole)
+        self._pick(item.data(Qt.ItemDataRole.UserRole))
+
+    def _pick(self, chosen: Event | Group, longer: bool = True) -> None:
+        """Say in the form that it's an event that's there, or one that was chosen for others."""
+        event = chosen.target if isinstance(chosen, Group) else chosen
+        assert event is not None
         self._filling = True
         if event.start:
             self.start.setDate(to_qdate(event.start))
             self.end.setDate(to_qdate(event.end or event.start))
-            self.several.setChecked(event.parsed.end is not None)
+            self.several.setChecked(bool(event.end and event.end > event.start))
         self.title.setText(event.title)
+        self.existing = chosen
+        self.longer.setChecked(longer)
         self._filling = False
-        self.existing = event
         self._form_look()
+
+    @property
+    def _base(self) -> Target | None:
+        """The event picked, with the dates it has now."""
+        if isinstance(self.existing, Group):
+            return self.existing.target
+        if self.existing and self.existing.start and self.existing.parsed.sure and self.archive:
+            event = self.existing
+            return Target(event.path, event.title, event.start, event.parsed.end, self.archive.root)
+        return None
+
+    def choose_within(self) -> None:
+        """Choose the other suggestions from the event's days too."""
+        within = self._within()
+        self.group_list.blockSignals(True)
+        for group in within:
+            self.group_list.item(self.groups.index(group)).setSelected(True)
+        self.group_list.blockSignals(False)
+        self._group_chosen()
+
+    def _within(self) -> list[Group]:
+        """The suggestions from the days the form says that aren't chosen, and have no event yet."""
+        if self.is_topic.isChecked() or not self.several.isChecked() or self.existing or not self.group or self.group.duplicates:
+            return []
+        start, end = from_qdate(self.start.date()), from_qdate(self.end.date())
+        free = [g for g in self.groups if g.dated and not g.target and not g.duplicates and g not in self._shown]
+        return [g for g in free if g.days and start <= g.days[0] and g.days[1] <= end]
 
     def _form_look(self) -> None:
         topic = self.is_topic.isChecked()
         self.several.setVisible(not topic)
         self.end.setVisible(not topic and self.several.isChecked())
         self.end.setMinimumDate(self.start.date())
+        within = len(self._within())
+        self.btn_within.setVisible(within > 0)
+        self.btn_within.setText(ntr("+ {n} more from those days", "+ {n} more from those days", within))
+        base, days = self._base, self.group.days if self.group else None
+        self.longer.setVisible(bool(base and not topic and not base.covers(days)))
+        if base and base.start and days:
+            wide = days_text(min(base.start, days[0]), max(base.end or base.start, days[1]))
+            self.longer.setText(tr("Make it longer: {days}", days=wide))
         name = self.archive.name if self.archive else ""
         self.near_label.setText(tr("Topics of that year in “{archive}”", archive=name) if topic else tr("In “{archive}” around then", archive=name))
         group, target = self.group, self.form_target()
@@ -980,7 +1148,15 @@ class SortPage(QWidget):
                 day = target.start
             suffix = group.items[0].path.suffix.lower() if group.items else ".jpg"
             stem = names.file_stem(target.title, day, 1, limit=names.title_limit(len(str(target.folder))))
-            known = tr("Adds to an event that's there already:") if target.folder.is_dir() else tr("Makes a new folder:")
+            known = tr("Makes a new folder:")
+            if target.start and any(e.path != target.folder for e in self.archive.called(target.title, target.start)):
+                known = tr("Makes a new folder. To add to the event with this name instead, pick it above:")
+            if target.was:
+                known = tr("Adds to “{folder}”, which becomes:", folder=target.was.name)
+            elif isinstance(self.existing, Group):
+                known = tr("Adds to the event you chose for other photos:")
+            elif target.folder.is_dir():
+                known = tr("Adds to an event that's there already:")
             self.example.setText(f"{known}\n{self.archive.name} / {self.archive.relative(target.folder)}/\n{stem}{suffix}")
         else:
             self.example.setText(tr("Pick an event above, or type a name for a new one."))
@@ -995,12 +1171,18 @@ class SortPage(QWidget):
         end = from_qdate(self.end.date()) if self.several.isChecked() else None
         end = end if end and end > start else None
         existing = self.existing
+        if base := self._base:
+            days = self.group.days if self.group else None
+            return self._stretched(base, days) if self.longer.isChecked() and not self.longer.isHidden() else base
+        assert not isinstance(existing, Group)
         if self.is_topic.isChecked():
             existing = existing or next((e for e in self.archive.topics(start.year) if names.key(e.title) == names.key(title)), None)
             folder = existing.path if existing else self.archive.general_path(start.year) / title
             return Target(folder, title, archive=self.archive.root)
         if existing is None:  # typed, but it's one that's there
             existing = next((e for e in self.archive.near(start, 0) if e.start == start and names.key(e.title) == names.key(title)), None)
+            if existing and existing.parsed.sure:
+                return self._stretched(Target(existing.path, existing.title, start, existing.parsed.end, self.archive.root), (start, end or start))
         folder = existing.path if existing else self.archive.event_path(title, start, end)
         return Target(folder, title, start, end, self.archive.root)
 
@@ -1008,7 +1190,12 @@ class SortPage(QWidget):
         group, target = self.group, self.form_target()
         if not group or not target or group.duplicates or self.task:
             return
+        others = [g for g in self.groups if g not in self._shown and g.target and (g is self.existing or g.target.same_event(target))]
+        if self.together:
+            group = self._join(self.chosen_groups)
         group.target = target
+        if others:  # they're for the same event, so from now on they're one
+            group = self._join([group, *others])
         self.picked = self.archive  # the next one is probably for the same
         row = self.groups.index(group)
         order = [*range(row + 1, len(self.groups)), *range(row)]
@@ -1016,9 +1203,9 @@ class SortPage(QWidget):
         self._refresh_list(select=following)
 
     def unset_event(self) -> None:
-        if self.group:
-            self.group.target = None
-            self._refresh_list()
+        for group in self.chosen_groups:
+            group.target = None
+        self._refresh_list()
 
     # ---------------------------------------------------------------- applying
 
@@ -1040,7 +1227,7 @@ class SortPage(QWidget):
         twins: dict[Path, list[Media]] = {}
         for group in self.groups:
             if group.target and group.target.archive:
-                key = (group.target.archive, names.key(str(group.target.folder)))
+                key = (group.target.archive, names.key(str(group.target.was or group.target.folder)))
                 by_folder.setdefault(key, (group.target, []))[1].extend(group.items)
             for media in group.items if group.duplicates and aside else []:
                 twins.setdefault(self._holder(media).root, []).append(media)
@@ -1050,13 +1237,17 @@ class SortPage(QWidget):
             if not events and root not in twins:
                 continue
             plan = Plan(", ".join(target.title for target, _ in events) or tr("Duplicates"))
+            renamed = []
             for target, items in events:
-                coming = {m.path for m in items}
-                there = [target.folder / n for n in list_dir(target.folder)[1] if is_media(n)]
+                coming, now = {m.path for m in items}, target.was or target.folder
+                there = [now / n for n in list_dir(now)[1] if is_media(n)]
                 existing = read_many([p for p in there if p not in coming], archive, stop)
                 items = sorted(items, key=grouping.order_key)
-                plan.moves += plan_event(target.folder, target.title, target.start, target.end, items, existing, copy)
+                moves = plan_event(target.folder, target.title, target.start, target.end, items, existing, copy)
+                plan.moves += before_renaming(now, moves)
                 plan.corrected += [m for m in items if m.fixed]
+                if now != target.folder:
+                    renamed.append(Move(now, target.folder, FOLDER))
             folder = archive.aside_folder / f"{datetime.now():%Y-%m-%d}"
             used: set[str] = set()
             for media in twins.get(root, []):
@@ -1066,6 +1257,7 @@ class SortPage(QWidget):
                     number += 1
                 used.add(names.key(target_path.name))
                 plan.moves.append(Move(media.path, target_path))
+            plan.moves += renamed
             made.append((archive, plan, check(plan)))
         return made
 
@@ -1096,7 +1288,11 @@ class SortPage(QWidget):
     def _take_off(self, plan: Plan, outcome: Outcome) -> None:
         """Take what's in its place off the list."""
         failed = {path for path, _ in outcome.failed}
-        done = {m.source for m in plan.moves if m.source not in failed and (m.kind == COPY and m.target.exists() or not m.source.exists())}
+        done = {
+            m.source
+            for m in plan.moves
+            if m.source not in failed and (m.kind == COPY and any(p.exists() for p in plan.places(m.target)) or not m.source.exists())
+        }
         self._forget({m for m in self.items if m.path in done})
 
     @property

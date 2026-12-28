@@ -35,6 +35,12 @@ An archive has a folder for each year, month and event. Ordino keeps to the fold
 3. **Choose its archive and name it**, or pick an event from around that day that's in the archive already. Its photos are numbered again, all together, in the order they were taken.
 4. **Check every new name, one archive at a time, and apply.** Move the files, or copy them and keep the originals.
 
+### Events of many days
+
+A renovation or a trip comes in as a suggestion for each day. Hold Ctrl and choose the ones that belong together, or set the last day and let Ordino choose those between. They become one event, such as `2026-08-01_13-Ανακαίνιση κουζίνας`, and each photo's name has its own day.
+
+When more photos come later, pick the event again: its folder gets the new days too, and its photos are numbered again. You can also leave the folder's name as it is.
+
 ### Wrong dates
 
 A date comes from the camera, or from the file's name. The file's own date is only a hint, as copying changes it. A date is marked when it's missing, in the future, too old, 1 January from a clock that started again, or at odds with the file's name.

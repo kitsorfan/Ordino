@@ -13,7 +13,7 @@ from . import names
 from .dates import CAMERA, Media, is_media, read_media, sys_path
 from .dupes import Stop, Stopped, find_in_archive, never
 from .library import Archive, Event, list_dir, walk_media
-from .moves import FOLDER, MOVE, WINDOWS_PATH_LIMIT, Move, Plan, plan_event
+from .moves import FOLDER, MOVE, WINDOWS_PATH_LIMIT, Move, Plan, before_renaming, plan_event
 
 RENAME, LOOSE, DUPLICATES, WRONG_MONTH = "rename", "loose", "duplicates", "wrong_month"
 
@@ -170,13 +170,7 @@ def refresh_length_notes(archive: Archive, proposal: Proposal, items: list[Media
 def rename_target(archive: Archive, proposal: Proposal) -> Path:
     """The event's new path: in the month folder it's in, if the event was on then, else in its own month's."""
     assert proposal.start is not None
-    folder = proposal.path.parent
-    month = names.month_of_folder(folder.name)
-    end = proposal.end or proposal.start
-    name = names.event_folder(proposal.title, proposal.start, proposal.end)
-    if month is None or month in (proposal.start.month, end.month) and folder.parent.name in (str(proposal.start.year), str(end.year)):
-        return folder / name
-    return archive.month_path(proposal.start) / name
+    return archive.renamed_path(proposal.path, proposal.title, proposal.start, proposal.end)
 
 
 def wrong_month(event: Event, items: list[Media]) -> Proposal | None:
@@ -235,12 +229,10 @@ def make_plan(archive: Archive, proposals: list[Proposal], label: str, rename_fi
         if rename_files:
             paths = [proposal.path / n for n in list_dir(proposal.path)[1] if is_media(n)]
             items = read_many([p for p in paths if p not in aside], archive)
-            # Names are cut to fit the folder's new path, not the one it has now.
-            for move in plan_event(target, proposal.title, proposal.start, proposal.end, items, rename_all=True):
-                plan.moves.append(Move(move.source, proposal.path / move.target.name, move.kind))
+            plan.moves += before_renaming(proposal.path, plan_event(target, proposal.title, proposal.start, proposal.end, items, rename_all=True))
         if target != proposal.path:
             folders.append(Move(proposal.path, target, FOLDER))
-    plan.moves = [m for m in plan.moves if m.source != m.target] + folders
+    plan.moves += folders
     return plan
 
 

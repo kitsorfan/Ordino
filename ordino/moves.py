@@ -52,6 +52,11 @@ class Plan:
     def files(self) -> int:
         return sum(move.kind != FOLDER for move in self.moves)
 
+    def places(self, path: Path) -> list[Path]:
+        """Where a file it puts at path may be afterwards: the folder is renamed after its files, if that goes well."""
+        renamed = [m.target / path.relative_to(m.source) for m in self.moves if m.kind == FOLDER and path.is_relative_to(m.source)]
+        return [*renamed, path]
+
 
 # Problems check() finds, as (code, path)
 MISSING, TAKEN, TWICE, LONG_NAME, LONG_PATH, NO_SPACE = "missing", "taken", "twice", "long_name", "long_path", "no_space"
@@ -205,6 +210,12 @@ def plan_event(
                 if source != folder / name and all(m.source != source for m in moves[-8:]):
                     moves.append(Move(source, folder / name, kind))
     return moves
+
+
+def before_renaming(folder: Path, moves: list[Move]) -> list[Move]:
+    """The moves plan_event() makes for a folder's new path, which fits its names to that, but in the one it has now."""
+    made = [Move(move.source, folder / move.target.name, move.kind) for move in moves]
+    return [move for move in made if move.source != move.target]
 
 
 # ---------------------------------------------------------------- doing
@@ -466,7 +477,7 @@ class History:
         targets = {move.source: move.target for move in plan.moves}
         corrected = {}
         for media in plan.corrected:
-            for path in (targets.get(media.path, media.path), media.path):
+            for path in (*plan.places(targets.get(media.path, media.path)), media.path):
                 try:
                     if media.fixed:
                         corrected[f"{media.size}-{quick_hash(path, media.size)}"] = media.fixed

@@ -164,7 +164,7 @@ def test_split_join_new_and_leave_out(window, tmp_path):
     select(page, 4)
     page.split_here()
     assert [len(g.items) for g in page.groups] == [4, 2] and page.group is page.groups[1]
-    page.join_previous()
+    page.join()
     assert [len(g.items) for g in page.groups] == [6]
     select(page, 1, 3)
     page.new_group()
