@@ -104,7 +104,7 @@ def self_test(app: QApplication) -> int:
             results["undoing"] = batch is not None and not history.undo(batch).failed and len(list(source.iterdir())) == 2
             page.unset_event()
             for group in page.groups:
-                group.target = None
+                group.targets = []
         window.close()
         results["videos"] = plays_videos(app, Path(folder))
     results["HEIC"] = dates.HEIC

@@ -33,6 +33,7 @@ An archive has a folder for each year, month and event. Ordino keeps to the fold
 1. **Read the temp folder**, or drop another from a camera, a phone or a shared album.
 2. **Look at the suggested events.** A subfolder with a name, such as “Διακοπές στην Ιθάκη”, is one event. Other photos are grouped by the gaps between them. Split, join, or drag photos from one to another. Double-click a photo, or press Space, to see it large, and go to the others with the arrow keys. Rest the mouse on a video, and it plays there without sound.
 3. **Choose its archive and name it**, or pick an event from that month that's in the archive already. The calendar marks the days that have events. Its photos are numbered again, all together, in the order they were taken.
+   Photos for more than one place, such as a wedding for the couple's archive and the family's, get a copy in each: **Here and elsewhere…**, then the other archive, then **Also to…**.
 4. **Check every new name, one archive at a time, and apply.** Move the files, or copy them and keep the originals.
 
 ### Events of many days

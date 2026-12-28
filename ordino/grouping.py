@@ -68,18 +68,30 @@ class Target:
 
 @dataclass(eq=False)
 class Group:
-    """Files that will go to the same event."""
+    """Files that will go to the same event, or to the same ones: they can have a copy in several."""
 
     items: list[Media] = field(default_factory=list)
     dated: bool = True
     duplicates: bool = False  # files that are in the archive already
-    target: Target | None = None  # the event chosen for them
+    targets: list[Target] = field(default_factory=list)  # the events chosen for them
     folder: Path | None = None  # the subfolder they came in, if they're together for that
     name: str = ""  # what that suggests to call the event
     named_days: tuple[date, date] | None = None  # when the folder's name says it was
 
     def sort(self) -> None:
         self.items.sort(key=order_key)
+
+    @property
+    def target(self) -> Target | None:
+        """The event chosen for them, or the first of several."""
+        return self.targets[0] if self.targets else None
+
+    def place(self, event: Target | None) -> Target | None:
+        """The one of its targets that's this event."""
+        return next((t for t in self.targets if event and t.same_event(event)), None)
+
+    def same_places(self, other: Group) -> bool:
+        return len(self.targets) == len(other.targets) and all(other.place(t) for t in self.targets)
 
     @property
     def _times(self) -> list[datetime]:
@@ -148,8 +160,9 @@ def suggest(items: list[Media], gap: timedelta = DEFAULT_GAP, by_folder: bool = 
 
 def join(groups: list[Group]) -> Group:
     """One group of several, which may be days apart. It's called what the first one with a name is."""
-    lead = next((g for g in groups if g.target), None) or next((g for g in groups if g.name), groups[0])
-    made = Group([m for g in groups for m in g.items], any(g.dated for g in groups), target=lead.target, folder=lead.folder, name=lead.name)
+    lead = next((g for g in groups if g.targets), None) or next((g for g in groups if g.name), groups[0])
+    items = [m for g in groups for m in g.items]
+    made = Group(items, any(g.dated for g in groups), targets=list(lead.targets), folder=lead.folder, name=lead.name)
     made.sort()
     if any(g.named_days for g in groups):
         days = [g.days for g in groups if g.dated and g.days]

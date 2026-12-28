@@ -2,6 +2,7 @@
 
 The rules it keeps to:
 - Nothing is ever overwritten.
+- A file that goes to several places leaves its own only after every copy is made.
 - Between disks, a file is copied and compared before its original is removed.
 - Each step is written to the history before it's done, so a batch that was cut short can be undone too.
 """
@@ -71,8 +72,13 @@ def exists(path: Path) -> bool:
     return os.path.lexists(sys_path(path))
 
 
-def check(plan: Plan, free_space: Callable[[Path], int] | None = None) -> list[tuple[str, Path]]:
-    """What would go wrong with the plan, before anything is touched."""
+def check(
+    plan: Plan, free_space: Callable[[Path], int] | None = None, spent: dict[int, int] | None = None
+) -> list[tuple[str, Path]]:
+    """What would go wrong with the plan, before anything is touched.
+
+    spent is what the plans before this one will have written on each disk: this one's is added to it.
+    """
     problems: list[tuple[str, Path]] = []
     leaving = {path_key(move.source) for move in plan.moves if move.kind != COPY}
     targets = Counter(path_key(move.target) for move in plan.moves)
@@ -105,6 +111,9 @@ def check(plan: Plan, free_space: Callable[[Path], int] | None = None) -> list[t
     if needed and plan.moves:
         there = _existing_parent(plan.moves[0].target)
         free = free_space(there) if free_space else shutil.disk_usage(there).free
+        if spent is not None:
+            disk = os.stat(sys_path(there)).st_dev
+            needed = spent[disk] = needed + spent.get(disk, 0)
         if needed + 50 * CHUNK > free:
             problems.append((NO_SPACE, there))
     return problems
@@ -166,13 +175,14 @@ def plan_event(
     end,
     new: list[Media],
     existing: list[Media] | None = None,
-    copy: bool = False,
+    copy: bool | set[Media] = False,
     rename_all: bool = False,
 ) -> list[Move]:
     """Put new files in an event's folder, numbered in the order they were taken.
 
     If the event's files already have this app's names, they're all numbered again, together. Files
     named otherwise keep their names, unless rename_all, and the new ones are numbered after them.
+    The new ones are moved, or copied: all of them, or only those in copy.
     """
     existing = list(existing or [])
     numbers = {media: names.file_number(media.path.stem, title) for media in existing}
@@ -204,7 +214,7 @@ def plan_event(
         before_day = day
         stem = names.file_stem(title, day, number, digits, limit)
         for media in shot:
-            kind = COPY if copy and media not in old else MOVE
+            kind = COPY if media not in old and (copy is True or copy and media in copy) else MOVE
             wanted = [(media.path, stem + media.path.suffix.lower()), *_sidecars(media, stem, listings)]
             for source, name in wanted:
                 if source != folder / name and all(m.source != source for m in moves[-8:]):
@@ -284,10 +294,15 @@ def transfer(source: Path, target: Path, kind: str, stop: Stop = never) -> None:
 
 
 def in_steps(moves: list[Move]) -> list[Move]:
-    """moves in an order where each target is free by the time it's needed, through temporary names if it must."""
+    """moves in an order where each target is free by the time it's needed, through temporary names if it must.
+
+    A file that's copied as well is moved after its copies are made.
+    """
     files = [m for m in moves if m.kind != FOLDER]
     steps: list[Move] = []
     holders = {path_key(m.source): m for m in files if m.kind != COPY}
+    copies = Counter(path_key(m.source) for m in files if m.kind == COPY)  # still to be made
+    after_copies: dict[str, Move] = {}
     waiting_for: dict[str, list[Move]] = {}
     ready: list[Move] = []
     for move in files:
@@ -301,15 +316,24 @@ def in_steps(moves: list[Move]) -> list[Move]:
     def run() -> None:
         while ready:
             move = ready.pop()
-            if left.pop(id(move), None) is None:
+            source = path_key(move.source)
+            if id(move) not in left:
                 continue
+            if move.kind != COPY and copies[source]:
+                after_copies[source] = move
+                continue
+            del left[id(move)]
             steps.append(move)
             if move.kind != COPY:
-                ready.extend(waiting_for.pop(path_key(move.source), []))
+                ready.extend(waiting_for.pop(source, []))
+                continue
+            copies[source] -= 1
+            if not copies[source] and source in after_copies:
+                ready.append(after_copies.pop(source))
 
     run()
     while left:  # only circles are left, such as two files that swap names
-        move = next(m for m in left.values() if m.kind != COPY)
+        move = min((m for m in left.values() if m.kind != COPY), key=lambda m: copies[path_key(m.source)] > 0)
         del left[id(move)]
         swap = move.source.with_name(f"{SWAP_PREFIX}{uuid.uuid4().hex[:12]}")
         steps.append(Move(move.source, swap))
@@ -331,6 +355,7 @@ class Outcome:
 
     done: int = 0
     failed: list[tuple[Path, str]] = field(default_factory=list)
+    missed: set[Path] = field(default_factory=set)  # the targets that nothing was put at, as it failed
     stopped: bool = False
     batch: Batch | None = None
 
@@ -388,6 +413,8 @@ class History:
                 batch.made.append(entry["made"])
             elif "kind" in entry:
                 batch.steps.append((entry["kind"], entry["from"], entry["to"]))
+            elif "not_made" in entry and batch.steps:
+                batch.steps.pop()  # what's at its target is something else
             elif "finished" in entry:
                 batch.finished = True
             elif "undone" in entry:
@@ -413,6 +440,7 @@ class History:
         emptied: set[Path] = set()
         cleaned: list[Path] = []
         swapped: dict[Path, Path] = {}
+        staying: set[Path] = set()  # files that couldn't be copied somewhere, so they aren't moved either
         with open(file, "x", encoding="utf-8", newline="\n") as log:
 
             def write(**entry: object) -> None:
@@ -441,6 +469,9 @@ class History:
                     cleaned += self._clean_up(emptied)
                 if move.kind == FOLDER and any(move.source == c or c in move.source.parents for c in cleaned):
                     continue
+                if move.kind == MOVE and move.source in staying:
+                    outcome.missed.add(move.target)
+                    continue
                 try:
                     make_folder(move.target.parent)
                     write(kind=move.kind, **{"from": relative(move.source), "to": relative(move.target)})
@@ -450,6 +481,10 @@ class History:
                     break
                 except OSError as exc:
                     outcome.failed.append((swapped.get(move.source, move.source), exc.strerror or str(exc)))
+                    outcome.missed.add(move.target)
+                    if move.kind == COPY:
+                        staying.add(move.source)
+                        write(not_made=True)
                     if original := swapped.pop(move.source, None):
                         try:
                             rename_new(move.source, original)
@@ -539,8 +574,8 @@ class History:
                 raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(source))
             remove(target)
             return True
-        if kind == COPY:
-            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(source))  # it's the only one left
+        # The original of a copy may have gone to another archive since. This one takes its place again: undoing
+        # that one too then finds them the same, and leaves one. So they can be undone in any order.
         os.makedirs(sys_path(source.parent), exist_ok=True)
         transfer(target, source, FOLDER if kind == FOLDER else MOVE)
         return True

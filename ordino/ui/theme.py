@@ -379,6 +379,9 @@ QPushButton#primary:hover {{ background: {t.accent_hover}; }}
 QPushButton#primary[running="true"] {{ background: {t.stop}; }}
 QPushButton#primary[running="true"]:hover {{ background: {t.stop_hover}; }}
 QPushButton#primary:disabled {{ background: {t.primary_disabled}; color: {t.primary_disabled_text}; }}
+QPushButton#place {{ text-align: left; padding: 5px 8px; font-weight: 600; }}
+QPushButton#placeAway {{ padding: 5px 8px; border-color: transparent; background: transparent; color: {t.muted}; }}
+QPushButton#placeAway:hover {{ color: {t.text}; background: {t.raised_hover}; }}
 QPushButton#updateNotice {{
     background: {tint(t.accent, 0.14)}; border: 1px solid {tint(t.accent, 0.45)}; border-radius: 10px;
     color: {t.accent_hover}; font-size: 9pt; font-weight: 600; padding: 1px 12px;
