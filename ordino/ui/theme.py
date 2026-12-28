@@ -225,10 +225,14 @@ def _write_style_images(folder: Path, t: Theme) -> dict[str, str]:
 
     chevron = [(2.5, 4.5), (6.0, 8.0), (9.5, 4.5)]
     tick = [(2.5, 6.5), (5.0, 9.0), (9.5, 3.5)]
+    back = [(7.5, 2.5), (4.0, 6.0), (7.5, 9.5)]
+    forward = [(4.5, 2.5), (8.0, 6.0), (4.5, 9.5)]
     recipes = {
         "arrow": (t.muted, 1.6, chevron),
         "arrow_disabled": (t.disabled, 1.6, chevron),
         "check": ("#ffffff", 1.9, tick),
+        "back": (t.text, 1.6, back),
+        "forward": (t.text, 1.6, forward),
     }
     paths = {}
     for name, (color, width, points) in recipes.items():
@@ -481,8 +485,22 @@ QDateEdit:focus, QDateTimeEdit:focus {{ border-color: {t.accent}; }}
 QDateEdit:disabled, QDateTimeEdit:disabled {{ color: {t.disabled}; background: {t.disabled_bg}; }}
 QDateEdit::drop-down, QDateTimeEdit::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 26px; border: none; }}
 QDateEdit::down-arrow, QDateTimeEdit::down-arrow {{ image: url({images["arrow"]}); width: 12px; height: 12px; }}
-QCalendarWidget QWidget {{ alternate-background-color: {t.panel}; }}
-QCalendarWidget QAbstractItemView {{ background: {t.popup}; selection-background-color: {t.accent}; selection-color: white; }}
+QCalendarWidget {{ background: {t.popup}; border: 1px solid {t.border_hover}; }}
+QCalendarWidget QWidget {{ alternate-background-color: {t.popup}; }}
+QCalendarWidget QAbstractItemView {{ background: {t.popup}; }}
+QCalendarWidget QAbstractItemView::item {{ padding: 0; border: none; }}
+QCalendarWidget QWidget#qt_calendar_navigationbar {{ background: {t.popup}; }}
+QCalendarWidget QToolButton {{
+    background: transparent; border: none; border-radius: 6px; margin: 4px 1px; padding: 4px 8px; color: {t.text}; font-weight: 600;
+}}
+QCalendarWidget QToolButton:hover {{ background: {t.raised_hover}; }}
+QCalendarWidget QToolButton#qt_calendar_monthbutton {{ padding-right: 20px; }}
+QCalendarWidget QToolButton::menu-indicator {{
+    image: url({images["arrow"]}); subcontrol-origin: padding; subcontrol-position: center right; right: 5px; width: 12px; height: 12px;
+}}
+QCalendarWidget QToolButton#qt_calendar_prevmonth {{ qproperty-icon: url({images["back"]}); }}
+QCalendarWidget QToolButton#qt_calendar_nextmonth {{ qproperty-icon: url({images["forward"]}); }}
+QLabel#calendarNote {{ color: {t.muted}; font-size: 9pt; padding: 6px 10px 8px 10px; }}
 QPushButton#tab {{
     background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
     padding: 8px 14px; color: {t.muted}; font-size: 11pt; font-weight: 600;

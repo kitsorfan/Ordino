@@ -25,6 +25,7 @@ from ..dates import MANUAL, Media
 from ..i18n import N_, ntr, tr
 from ..library import Archive
 from ..moves import FOLDER, History, Outcome, Plan
+from .calendar import Calendar
 from .common import Task, button, day_text, files_text, hint, when_text
 
 PROBLEMS = {
@@ -205,6 +206,7 @@ class FixDatesDialog(QDialog):
         self.when = QDateTimeEdit(QDateTime(start.replace(microsecond=0)))
         self.when.setDisplayFormat("dd/MM/yyyy  HH:mm:ss")
         self.when.setCalendarPopup(True)
+        self.when.setCalendarWidget(Calendar(self.when))
         layout.addWidget(self.when)
 
         layout.addSpacing(6)

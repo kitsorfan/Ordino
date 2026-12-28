@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from calendar import monthrange
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -192,12 +193,25 @@ class Archive:
 
     # ---- finding events
 
+    def between(self, first: date, last: date) -> list[Event]:
+        """The events that were on at some time between two days."""
+        return [e for e in self.events if not e.general and e.start and e.end and e.start <= last and e.end >= first]
+
+    def undated(self, year: int, month: int) -> list[Event]:
+        """The events in a month's folder that don't say which day they were on."""
+        return [e for e in self.events if not e.general and not e.start and (e.year, e.month) == (year, month)]
+
     def near(self, day: date, within: int = 10) -> list[Event]:
-        """The events around a day, the closest first, then those of its month without a date."""
-        dated = [e for e in self.events if not e.general and e.start and e.days_from(day) <= within]
+        """The events of a day's month and those not long before or after it, the closest first, then those without a date."""
+        first, last = day.replace(day=1), day.replace(day=monthrange(day.year, day.month)[1])
+        that_month = set(self.between(first, last))
+        dated = [
+            e
+            for e in self.events
+            if not e.general and e.start and (e in that_month or (e.year, e.month) == (day.year, day.month) or e.days_from(day) <= within)
+        ]
         dated.sort(key=lambda e: (e.days_from(day), e.start))
-        undated = [e for e in self.events if not e.general and not e.start and (e.year, e.month) == (day.year, day.month)]
-        return dated + undated
+        return dated + self.undated(day.year, day.month)
 
     def called(self, title: str, day: date, within: int = 90) -> list[Event]:
         """The events with that name not long before or after a day, the closest first."""

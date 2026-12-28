@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QCompleter,
-    QDateEdit,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -57,6 +56,7 @@ from ..grouping import Group, Target
 from ..i18n import N_, ntr, tr
 from ..library import Archive, Event, list_dir, walk_media
 from ..moves import COPY, FOLDER, Move, Outcome, Plan, before_renaming, check, plan_event
+from .calendar import DateField, Days
 from .common import Task, Thumbnails, button, card, days_text, files_text, from_qdate, hint, open_path, to_qdate, when_text
 from .dialogs import ApplyDialog, FixDatesDialog
 from .theme import theme
@@ -443,11 +443,12 @@ class SortPage(QWidget):
         layout.addLayout(kinds)
 
         layout.addWidget(QLabel(tr("Date"), objectName="fieldLabel"))
-        self.start = QDateEdit()
-        self.end = QDateEdit()
+        self.start = DateField("ddd d MMM yyyy")
+        self.end = DateField("ddd d MMM yyyy")
         for field in (self.start, self.end):
-            field.setCalendarPopup(True)
-            field.setDisplayFormat("ddd d MMM yyyy")
+            field.picker.archive = lambda: self.archive
+            field.picker.others = self._ready_days
+            field.picker.span = self._form_days
             field.dateChanged.connect(self._form_changed)
         layout.addWidget(self.start)
         self.date_note = QLabel(objectName="warning", wordWrap=True)
@@ -1133,6 +1134,23 @@ class SortPage(QWidget):
                 font.setBold(True)
                 item.setFont(font)
             self.near.addItem(item)
+        if not self.near.count():
+            text = tr("No topics yet") if topic else tr("Nothing that month yet")
+            item = QListWidgetItem(text)
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.near.addItem(item)
+
+    def _form_days(self) -> tuple[date, date] | None:
+        """The days the form says, if they're several."""
+        if self.is_topic.isChecked() or not self.several.isChecked():
+            return None
+        return from_qdate(self.start.date()), from_qdate(self.end.date())
+
+    def _ready_days(self) -> list[Days]:
+        """The events chosen for other groups in this archive, for the calendar: they aren't in it yet."""
+        ready = [g.target for g in self.groups if g.target and g not in self._shown and self.archive and g.target.archive == self.archive.root]
+        there = {e.path for e in self.archive.events} if self.archive else set()
+        return [(t.start, t.end or t.start, f"✓ {t.title}") for t in ready if t.start and (t.was or t.folder) not in there]
 
     def _ready_near(self, day: date, topic: bool) -> list[Group]:
         """The other groups whose event is chosen, but not applied yet, if it's around then in this archive."""
@@ -1249,7 +1267,7 @@ class SortPage(QWidget):
             folder = existing.path if existing else self.archive.general_path(start.year) / title
             return Target(folder, title, archive=self.archive.root)
         if existing is None:  # typed, but it's one that's there
-            existing = next((e for e in self.archive.near(start, 0) if e.start == start and names.key(e.title) == names.key(title)), None)
+            existing = next((e for e in self.archive.between(start, start) if e.start == start and names.key(e.title) == names.key(title)), None)
             if existing and existing.parsed.sure:
                 return self._stretched(Target(existing.path, existing.title, start, existing.parsed.end, self.archive.root), (start, end or start))
         folder = existing.path if existing else self.archive.event_path(title, start, end)

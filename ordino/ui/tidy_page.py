@@ -7,7 +7,6 @@ from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
-    QDateEdit,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -28,6 +27,7 @@ from ..backfill import DUPLICATES, LOOSE, RENAME, WRONG_MONTH, Proposal
 from ..i18n import N_, ntr, tr
 from ..library import Archive
 from ..moves import check
+from .calendar import DateField
 from .common import Task, Thumbnails, button, card, day_text, files_text, from_qdate, hint, open_path, size_text, to_qdate
 from .dialogs import ApplyDialog
 from .theme import theme
@@ -138,11 +138,10 @@ class TidyPage(QWidget):
         self.editor = QWidget()
         editor = QHBoxLayout(self.editor)
         editor.setContentsMargins(0, 0, 0, 0)
-        self.start = QDateEdit()
-        self.end = QDateEdit()
+        self.start = DateField("d MMM yyyy")
+        self.end = DateField("d MMM yyyy")
         for field in (self.start, self.end):
-            field.setCalendarPopup(True)
-            field.setDisplayFormat("d MMM yyyy")
+            field.picker.archive = lambda: self.archive
         self.several = QCheckBox(tr("until"))
         self.name = QLineEdit()
         self.name.setMaxLength(200)

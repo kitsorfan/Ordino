@@ -158,6 +158,11 @@ TRANSLATIONS: dict[str, str | tuple[str, str]] = {
     "Adds to the event you chose for other photos:": "Προσθήκη στην εκδήλωση που ορίσατε για άλλες φωτογραφίες:",
     "Adds to “{folder}”, which becomes:": "Προσθήκη στο «{folder}», που γίνεται:",
     "Makes a new folder. To add to the event with this name instead, pick it above:": "Νέος φάκελος. Για προσθήκη στην εκδήλωση με αυτό το όνομα, επιλέξτε την παραπάνω:",
+    # the calendar, and what's in the archive around then
+    "{n} event this month in “{archive}”": ("{n} εκδήλωση αυτόν τον μήνα στο «{archive}»", "{n} εκδηλώσεις αυτόν τον μήνα στο «{archive}»"),
+    "Nothing this month in “{archive}” yet": "Τίποτα ακόμα αυτόν τον μήνα στο «{archive}»",
+    "Nothing that month yet": "Τίποτα ακόμα εκείνον τον μήνα",
+    "No topics yet": "Κανένα θέμα ακόμα",
     # one photo, large
     "View large": "Μεγάλη προβολή",
     "Or double-click a photo, or press Space. ← and → go to the others.": "Ή διπλό κλικ σε μια φωτογραφία, ή το πλήκτρο διαστήματος. Με ← και → πάτε στις άλλες.",
