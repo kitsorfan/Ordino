@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.2.0] - 2026-12-28
+
+- **Videos play when you point at them**, in their place and without sound. The picture they stopped at stays, instead of an empty tile.
+
 ## [1.1.0] - 2026-12-28
 
 - **See a photo large**, over the whole window. Go through an event with the arrow keys, and split it or leave photos out while you look. An event that's in the archive already can be looked through too.
@@ -22,5 +26,6 @@ The first release.
 - **Everything can be undone.** You see every new name before anything happens, nothing is overwritten, and History puts back whole batches.
 - In English and Greek, light and dark, for Windows and Linux.
 
+[1.2.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.2.0
 [1.1.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.1.0
 [1.0.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.0.0
