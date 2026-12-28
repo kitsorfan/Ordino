@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.0] - 2026-12-28
+
+- **The same photos in several archives**, or in several events of one. Choose the first event with “Here and elsewhere…”, then another archive, and press “Also to…”. Each place gets its own copy, and its own name and date for the event if you like. A list shows where the photos go, and takes back any of them.
+- A photo leaves the temp folder only once every copy is made and compared. If one can't be made, the photo stays where it is.
+- Each archive's History undoes its own part, in any order.
+
 ## [1.2.0] - 2026-12-28
 
 - **Videos play when you point at them**, in their place and without sound. The picture they stopped at stays, instead of an empty tile.
@@ -26,6 +32,7 @@ The first release.
 - **Everything can be undone.** You see every new name before anything happens, nothing is overwritten, and History puts back whole batches.
 - In English and Greek, light and dark, for Windows and Linux.
 
+[1.3.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.3.0
 [1.2.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.2.0
 [1.1.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.1.0
 [1.0.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.0.0

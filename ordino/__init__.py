@@ -1,4 +1,4 @@
 """Ordino: sort photos into events, in a tidy archive of year, month and event folders."""
 
 APP_NAME = "Ordino"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
