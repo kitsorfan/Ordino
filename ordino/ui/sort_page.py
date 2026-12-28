@@ -60,6 +60,7 @@ from ..moves import COPY, FOLDER, Move, Outcome, Plan, before_renaming, check, p
 from .common import Task, Thumbnails, button, card, days_text, files_text, from_qdate, hint, open_path, to_qdate, when_text
 from .dialogs import ApplyDialog, FixDatesDialog
 from .theme import theme
+from .viewer import Action, Viewer, view_folder
 
 MIME = "application/x-ordino-photos"
 GAPS = (
@@ -253,6 +254,7 @@ class SortPage(QWidget):
         self.existing: Event | Group | None = None  # the event picked from the list, if the form still says the same
         self._shown: set[Group] = set()  # what the form was filled for
         self._given = ""  # the name it was filled with, to know one that was typed
+        self.viewer: Viewer | None = None
         self._filling = False
         self.setAcceptDrops(True)
 
@@ -347,8 +349,12 @@ class SortPage(QWidget):
         middle = card()
         middle_layout = QVBoxLayout(middle)
         middle_layout.setContentsMargins(14, 12, 8, 8)
+        head = QHBoxLayout()
         self.summary = QLabel(objectName="sectionTitle")
-        middle_layout.addWidget(self.summary)
+        head.addWidget(self.summary, 1)
+        self.btn_view = button(tr("View large"), self.view_photo, tr("Or double-click a photo, or press Space. ← and → go to the others."))
+        head.addWidget(self.btn_view)
+        middle_layout.addLayout(head)
         tools = QHBoxLayout()
         tools.setSpacing(6)
         self.btn_new = button(tr("New event"), self.new_group, tr("Make an event of the selected photos."))
@@ -373,12 +379,16 @@ class SortPage(QWidget):
         self.grid.setDragEnabled(True)
         self.grid.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.grid.setMouseTracking(True)
-        self.grid.doubleClicked.connect(lambda index: open_path(self.model.items[index.row()].path))
+        self.grid.doubleClicked.connect(lambda index: self.view_photo(index.row()))
         self.grid.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.grid.customContextMenuRequested.connect(self._grid_menu)
         self.grid.selectionModel().selectionChanged.connect(lambda *_: self._refresh_buttons())
         self.model.modelReset.connect(self._refresh_buttons)
-        QShortcut(QKeySequence.StandardKey.Delete, self.grid, self.remove_selected, context=Qt.ShortcutContext.WidgetShortcut)
+        keys = {Qt.Key.Key_Delete: self.remove_selected}
+        keys |= dict.fromkeys((Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter), self.view_photo)
+        for key, slot in keys.items():  # given together with the slot, the context would be ignored
+            shortcut = QShortcut(QKeySequence(key), self.grid, context=Qt.ShortcutContext.WidgetShortcut)
+            shortcut.activated.connect(slot)
         middle_layout.addWidget(self.grid, 1)
         split.addWidget(middle)
 
@@ -459,6 +469,7 @@ class SortPage(QWidget):
         self.near.setMinimumHeight(96)
         self.near.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)  # what the rest leaves
         self.near.itemClicked.connect(self._existing_chosen)
+        self.near.itemDoubleClicked.connect(self._view_event)
         layout.addWidget(self.near, 1)
         self.longer = QCheckBox()
         self.longer.setToolTip(tr("The event gets these photos' days as well, and its folder is renamed to match. Off: its folder's name stays as it is."))
@@ -963,6 +974,7 @@ class SortPage(QWidget):
             self.grid.selectionModel().select(index, QItemSelectionModel.SelectionFlag.ClearAndSelect)
         media = self.model.items[index.row()]
         menu = QMenu(self)
+        menu.addAction(tr("View large"), lambda: self.view_photo(index.row()))
         menu.addAction(tr("Open"), lambda: open_path(media.path))
         menu.addAction(tr("Open its folder"), lambda: open_path(media.path.parent))
         menu.addSeparator()
@@ -977,6 +989,63 @@ class SortPage(QWidget):
                 text = other.target.title if other.target else self._group_title(other)
                 to.addAction(text, lambda other=other: self.move_to(other))
         menu.exec(self.grid.viewport().mapToGlobal(where))
+
+    # ---------------------------------------------------------------- one photo, large
+
+    def view_photo(self, row: int | None = None) -> None:
+        """Show a photo of the event over the whole window: that one, or the one selected."""
+        if not self.model.items or self.task:
+            return
+        if row is None:
+            current = self.grid.currentIndex()
+            selected = self.grid.selectionModel().isSelected(current) if current.isValid() else False
+            row = current.row() if selected else self._first_selected()
+        actions = [
+            Action(
+                tr("Split here"),
+                tr("This photo and all after it become another event. (S)"),
+                Qt.Key.Key_S,
+                self._split_viewed,
+                lambda row: row > 0 and not self.together and bool(self.group and not self.group.duplicates),
+            ),
+            Action(tr("Leave out"), tr("Take it off this list. The file stays where it is. (Delete)"), Qt.Key.Key_Delete, self._leave_out_viewed),
+        ]
+        self.viewer = Viewer(self.window(), self.thumbnails, self._paths(), row, self._about_viewed, actions)
+        self.viewer.closed.connect(self._viewed)
+
+    def _paths(self) -> list[Path]:
+        return [m.path for m in self.model.items]
+
+    def _about_viewed(self, row: int) -> str:
+        return "  ·  ".join(self.model.index(row).data(Qt.ItemDataRole.ToolTipRole).split("\n")[1:])
+
+    def _only(self, row: int) -> None:
+        self.grid.selectionModel().setCurrentIndex(self.model.index(row), QItemSelectionModel.SelectionFlag.ClearAndSelect)
+
+    def _split_viewed(self, row: int) -> tuple[list[Path], int]:
+        self._only(row)
+        self.split_here()
+        return self._paths(), 0
+
+    def _leave_out_viewed(self, row: int) -> tuple[list[Path], int] | None:
+        shown = self._shown
+        self._only(row)
+        self.remove_selected()
+        if not self.items or not self._shown & shown:
+            return None  # that was the last one of the event
+        return self._paths(), min(row, len(self.model.items) - 1)
+
+    def _viewed(self, row: int) -> None:
+        """Select the photo seen last, unless it's one of several that were selected before."""
+        self.viewer = None
+        if row < len(self.model.items):
+            if not self.grid.selectionModel().isSelected(self.model.index(row)):
+                self._only(row)
+            self.grid.scrollTo(self.model.index(row))
+
+    def _view_event(self, item: QListWidgetItem) -> None:
+        if isinstance(event := item.data(Qt.ItemDataRole.UserRole), Event):
+            view_folder(self, self.thumbnails, event.path)
 
     # ---------------------------------------------------------------- the event's form
 
@@ -1058,7 +1127,7 @@ class SortPage(QWidget):
             text = event.title if topic or not event.start else f"{days_text(event.start, event.parsed.end)} · {event.title}"
             item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, event)
-            item.setToolTip(self.archive.relative(event.path))
+            item.setToolTip(self.archive.relative(event.path) + "\n" + tr("Double-click to see its photos."))
             if not topic and event.start and event.days_from(day) == 0:
                 font = item.font()
                 font.setBold(True)

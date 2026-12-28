@@ -64,7 +64,7 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.thumbnails = Thumbnails(self)
         self.sort_page = SortPage(self.thumbnails, settings)
-        self.tidy_page = TidyPage(settings)
+        self.tidy_page = TidyPage(self.thumbnails, settings)
         self.history_page = HistoryPage()
         self.thumbnails.changed.connect(self.sort_page.refresh_cover)
         self.tabs = QButtonGroup(self)

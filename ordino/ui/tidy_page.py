@@ -28,9 +28,10 @@ from ..backfill import DUPLICATES, LOOSE, RENAME, WRONG_MONTH, Proposal
 from ..i18n import N_, ntr, tr
 from ..library import Archive
 from ..moves import check
-from .common import Task, button, card, day_text, files_text, from_qdate, hint, open_path, size_text, to_qdate
+from .common import Task, Thumbnails, button, card, day_text, files_text, from_qdate, hint, open_path, size_text, to_qdate
 from .dialogs import ApplyDialog
 from .theme import theme
+from .viewer import view_folder
 
 SECTIONS = {
     RENAME: N_("Event folders to rename"),
@@ -66,8 +67,9 @@ class TidyPage(QWidget):
     done = Signal(object)  # Outcome
     sort_these = Signal(list)  # paths, for the sorting page
 
-    def __init__(self, settings: QSettings, parent=None) -> None:
+    def __init__(self, thumbnails: Thumbnails, settings: QSettings, parent=None) -> None:
         super().__init__(parent)
+        self.thumbnails = thumbnails
         self.settings = settings
         self.archive: Archive | None = None
         self.proposals: list[Proposal] = []
@@ -154,10 +156,11 @@ class TidyPage(QWidget):
         self.actions = QWidget()
         actions = QHBoxLayout(self.actions)
         actions.setContentsMargins(0, 0, 0, 0)
+        self.btn_view = button(tr("View large"), self.view_photos, tr("See its photos one by one."))
         self.btn_open = button(tr("Open the folder"), lambda: self.current and open_path(self.current.path))
         self.btn_open_other = button(tr("Open the other folder"), lambda: self.current and self.current.keep and open_path(self.current.keep))
         self.btn_sort = button(tr("Sort these into events…"), lambda: self.current and self.sort_these.emit(self.current.files))
-        for made in (self.btn_open, self.btn_open_other, self.btn_sort):
+        for made in (self.btn_view, self.btn_open, self.btn_open_other, self.btn_sort):
             actions.addWidget(made)
         actions.addStretch()
         right_layout.addWidget(self.actions)
@@ -361,6 +364,11 @@ class TidyPage(QWidget):
             self.end.setEnabled(proposal.end is not None)
             self.name.setText(proposal.title)
             self._filling = False
+
+    def view_photos(self) -> None:
+        proposal = self.current
+        if proposal and proposal.path.is_dir():
+            view_folder(self, self.thumbnails, proposal.path, proposal.files)
 
     def _edited(self, *_) -> None:
         proposal, item = self.current, self.tree.currentItem()

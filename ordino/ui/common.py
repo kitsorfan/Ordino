@@ -62,35 +62,38 @@ class Task(QThread):
 THUMB = 160  # the longer side, before the screen's scale
 
 
-def load_thumbnail(path: Path, side: int) -> QImage | None:
+def load_image(path: Path, width: int, height: int) -> QImage:
+    """The photo, the right way up, and small enough to fit."""
     from PIL import Image, ImageOps
 
+    longer = max(width, height)
     with Image.open(sys_path(path)) as image:
-        image.draft("RGB", (side * 2, side * 2))  # lets JPEGs be read at a fraction of their size
-        image.thumbnail((side * 2, side * 2))
+        image.draft("RGB", (longer, longer))  # lets JPEGs be read at a fraction of their size
+        if longer <= THUMB * 2:
+            image.thumbnail((longer * 2, longer * 2))
         small = ImageOps.exif_transpose(image).convert("RGB")
-    small.thumbnail((side, side))
+    small.thumbnail((width, height))
     return QImage(small.tobytes(), small.width, small.height, small.width * 3, QImage.Format.Format_RGB888).copy()
 
 
-class _Signals(QObject):
-    ready = Signal(object, object)
+class ImageSignals(QObject):
+    ready = Signal(object, object, int, int)  # the path, its QImage or None, and the size asked for
 
 
-class _ThumbJob(QRunnable):
-    def __init__(self, path: Path, side: int, signals: _Signals) -> None:
+class ImageJob(QRunnable):
+    def __init__(self, path: Path, width: int, height: int, signals: ImageSignals) -> None:
         super().__init__()
-        self.path, self.side, self.signals = path, side, signals
+        self.path, self.width, self.height, self.signals = path, width, height, signals
 
     def run(self) -> None:
         try:
-            image = load_thumbnail(self.path, self.side)
+            image = load_image(self.path, self.width, self.height)
         except Exception:  # damaged, or gone in the meantime
             image = None
         try:
-            self.signals.ready.emit(self.path, image)
+            self.signals.ready.emit(self.path, image, self.width, self.height)
         except RuntimeError:
-            pass  # the app is closing
+            pass  # what asked for it has closed
 
 
 class Thumbnails(QObject):
@@ -103,7 +106,7 @@ class Thumbnails(QObject):
         self.side = THUMB * 2
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(max(2, min(4, (os.cpu_count() or 4) // 2)))
-        self._signals = _Signals(self)
+        self._signals = ImageSignals(self)
         self._signals.ready.connect(self._on_ready)
         self._kept: OrderedDict[Path, QPixmap | None] = OrderedDict()
         self._asked: set[Path] = set()
@@ -117,10 +120,10 @@ class Thumbnails(QObject):
         if path not in self._asked and path.suffix.lower() not in VIDEO_TYPES:
             self._asked.add(path)
             self._priority += 1
-            self._pool.start(_ThumbJob(path, self.side, self._signals), self._priority)
+            self._pool.start(ImageJob(path, self.side, self.side, self._signals), self._priority)
         return None
 
-    def _on_ready(self, path: Path, image: QImage | None) -> None:
+    def _on_ready(self, path: Path, image: QImage | None, *_) -> None:
         self._asked.discard(path)
         self._kept[path] = QPixmap.fromImage(image) if image else None
         while len(self._kept) > 600:
