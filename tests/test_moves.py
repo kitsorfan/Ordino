@@ -364,6 +364,25 @@ def test_a_photo_in_the_wrong_month(tmp_path):
     archive.scan()
     (stray,) = [p for p in scan_year(archive, 2018) if p.kind == "wrong_month"]
     assert [p.name for p in stray.files] == ["stray.jpg"] and not stray.can_do
+    assert not stray.only_information
+
+
+def test_an_event_that_ran_past_midnight(tmp_path):
+    root = tmp_path / "Α"
+    party = root / "2018" / "8-Αύγουστος" / "10α Γενέθλια"  # no date in its name to go by
+    photo(party / "evening.jpg", "2018-08-31 23:00:00")
+    photo(party / "late.jpg", "2018-09-01 01:14:57")
+    photo(party / "early.jpg", "2018-07-31 22:30:00")
+    photo(party / "next day.jpg", "2018-09-01 02:30:00")
+    photo(root / "2018" / "12-Δεκέμβριος" / "Ρεβεγιόν" / "new year.jpg", "2019-01-01 00:20:00")
+    archive = Archive(root)
+    archive.scan()
+    found = [p for p in scan_year(archive, 2018) if p.kind == "wrong_month"]
+    assert sorted((sorted(f.name for f in p.files), p.only_information) for p in found) == [
+        (["early.jpg", "late.jpg"], True),
+        (["new year.jpg"], True),
+        (["next day.jpg"], False),
+    ]
 
 
 def test_many_files_quickly(archive, tmp_path):

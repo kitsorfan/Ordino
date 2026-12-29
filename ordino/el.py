@@ -286,6 +286,7 @@ TRANSLATIONS: dict[str, str | tuple[str, str]] = {
     "Some paths would be too long for some Windows programs": "Κάποιες διαδρομές θα ήταν πολύ μεγάλες για ορισμένα προγράμματα των Windows",
     "In two events: maybe on purpose": "Σε δύο εκδηλώσεις: ίσως επίτηδες",
     "Its photos say {day}": "Οι φωτογραφίες γράφουν {day}",
+    "Around midnight, {day}: probably fine": "Γύρω στα μεσάνυχτα, {day}: μάλλον είναι εντάξει",
     "the same folder": "ίδιος φάκελος",
     "To the folder for review. They stay in: {folder}": "Στον φάκελο για έλεγχο. Μένουν στο: {folder}",
     "until": "έως",

@@ -57,6 +57,8 @@ def note_text(proposal: Proposal) -> str:
     for code, day in proposal.notes:
         if code == backfill.PHOTOS_DIFFER:
             texts.append(tr("Its photos say {day}", day=day_text(day)) if day else "")
+        elif code == backfill.AROUND_MIDNIGHT:
+            texts.append(tr("Around midnight, {day}: probably fine", day=day_text(day)) if day else "")
         else:
             texts.append(tr(NOTES[code]))
     if proposal.kind == DUPLICATES:
@@ -265,9 +267,10 @@ class TidyPage(QWidget):
     def _scanned(self, proposals: list[Proposal]) -> None:
         self.proposals = proposals
         assert self.archive is not None
+        count = sum(not p.only_information for p in proposals)
         self.title.setText(
-            ntr("{year}: {n} thing to look at", "{year}: {n} things to look at", len(proposals), year=self.year)
-            if proposals
+            ntr("{year}: {n} thing to look at", "{year}: {n} things to look at", count, year=self.year)
+            if count
             else tr("{year} is tidy", year=self.year)
         )
         self.tree.blockSignals(True)
@@ -327,7 +330,7 @@ class TidyPage(QWidget):
         item.setText(2, note_text(proposal))
         for column in range(3):
             item.setToolTip(column, item.text(column))
-        item.setForeground(2, QColor(theme().warning if proposal.notes else theme().muted))
+        item.setForeground(2, QColor(theme().warning if proposal.notes and not proposal.only_information else theme().muted))
         if proposal.can_do:
             flags |= Qt.ItemFlag.ItemIsUserCheckable
             item.setCheckState(0, Qt.CheckState.Checked if proposal.ticked else Qt.CheckState.Unchecked)

@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import names
-from .dates import CAMERA, Media, is_media, read_media
+from .dates import CAMERA, Media, is_media, read_media, usual_day
 from .dupes import Stop, Stopped, find_in_archive, keep_first, never
 from .library import Archive, Event, list_dir, walk_media
 from .moves import FOLDER, WINDOWS_PATH_LIMIT, Move, Plan, before_renaming, exists, plan_event, set_aside
@@ -20,6 +20,9 @@ RENAME, LOOSE, DUPLICATES, WRONG_MONTH = "rename", "loose", "duplicates", "wrong
 FROM_PHOTOS, NAMED_DAY, NO_DATE, OTHER_MONTH, PHOTOS_DIFFER, SHORTENED, TOO_LONG, ELSEWHERE = (
     "from_photos", "named_day", "no_date", "other_month", "photos_differ", "shortened", "too_long", "elsewhere",
 )  # fmt: skip
+AROUND_MIDNIGHT = "around_midnight"  # this one is only for information
+
+LATE = timedelta(hours=2)  # how far into another month an event's photos can be, as when it ran past midnight
 
 
 @dataclass(eq=False)
@@ -40,6 +43,11 @@ class Proposal:
     @property
     def can_do(self) -> bool:
         return self.kind == DUPLICATES or (self.kind == RENAME and self.start is not None and bool(names.clean(self.title)))
+
+    @property
+    def only_information(self) -> bool:
+        """Whether it's most likely fine as it is, and only worth a mention."""
+        return bool(self.notes) and all(code == AROUND_MIDNIGHT for code, _ in self.notes)
 
     @property
     def size(self) -> int:
@@ -95,8 +103,7 @@ def scan_year(archive: Archive, number: int, stop: Stop = never, progress=None, 
         inside = [m for folder, items in by_folder.items() if folder.is_relative_to(event.path) for m in items]
         if renamed := propose_name(archive, event, inside):
             proposals.append(renamed)
-        if event.month and (strays := wrong_month(event, inside)):
-            proposals.append(strays)
+        proposals += wrong_month(event, inside)
     for month, folder in sorted(year.months.items()):
         loose = [folder / name for name in list_dir(folder)[1] if is_media(name)]
         if loose:
@@ -184,9 +191,16 @@ def rename_target(archive: Archive, proposal: Proposal) -> Path:
     return archive.renamed_path(proposal.path, proposal.title, proposal.start, proposal.end)
 
 
-def wrong_month(event: Event, items: list[Media]) -> Proposal | None:
-    """Photos in an event that their camera says are from another month."""
-    strays = []
+def _around_midnight(event: Event, when: datetime) -> bool:
+    """Whether when is in the event's month, or so close to it that it can be the same night."""
+    return any((near.year, near.month) == (event.year, event.month) for near in (when - LATE, when + LATE))
+
+
+def wrong_month(event: Event, items: list[Media]) -> list[Proposal]:
+    """Photos in an event that their camera says are from another month. Those from around midnight are apart."""
+    if not event.month:
+        return []
+    strays: dict[str, list[Media]] = {PHOTOS_DIFFER: [], AROUND_MIDNIGHT: []}
     for media in items:
         when = media.usable_date
         if when is None or media.source != CAMERA or media.doubts:
@@ -195,13 +209,14 @@ def wrong_month(event: Event, items: list[Media]) -> Proposal | None:
             continue
         if event.start and event.days_from(when.date()) <= 3:
             continue
-        if abs((when.date() - (event.start or date(event.year, event.month or 6, 15))).days) > 366:
+        if abs((when.date() - (event.start or date(event.year, event.month, 15))).days) > 366:
             continue  # that's a camera whose clock was wrong, not a photo in the wrong place
-        strays.append(media)
-    if not strays:
-        return None
-    usual = Counter(m.usable_date.date() for m in strays if m.usable_date).most_common(1)[0][0]
-    return Proposal(WRONG_MONTH, event.path, notes=[(PHOTOS_DIFFER, usual)], files=[m.path for m in strays])
+        strays[AROUND_MIDNIGHT if _around_midnight(event, when) else PHOTOS_DIFFER].append(media)
+    return [
+        Proposal(WRONG_MONTH, event.path, notes=[(code, usual_day(found))], files=[m.path for m in found])
+        for code, found in strays.items()
+        if found
+    ]
 
 
 def propose_duplicates(archive: Archive, within: Path, stop: Stop = never) -> list[Proposal]:

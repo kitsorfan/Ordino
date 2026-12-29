@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from ordino.backfill import DUPLICATES, LOOSE, RENAME
 from ordino.ui.dialogs import ApplyDialog, FixDatesDialog
 from ordino.ui.main_window import MainWindow
-from ordino.ui.theme import apply_theme
+from ordino.ui.theme import apply_theme, theme
 
 from .helpers import photo, tree
 
@@ -278,6 +278,22 @@ def test_tidy_up_a_year(window, monkeypatch):
     wait(lambda: not window.busy)
     assert window.pages.currentWidget() is window.sort_page
     assert [m.path.name for m in window.sort_page.items] == ["loose.jpg"]
+
+
+def test_photos_from_just_past_midnight_are_no_warning(window):
+    root = window.archive.root / "2025" / "8-Αύγουστος"
+    photo(root / "2025-08-20-Βόλτα" / "stray.jpg", "2025-05-02 10:00:00")
+    photo(root / "2025-08-20-Γενέθλια" / "late.jpg", "2025-09-01 01:15:00")
+    window.archive.scan()
+    page = window.tidy_page
+    page.set_archive(window.archive)
+    page.years.setCurrentItem(page.years.findItems("2025", Qt.MatchFlag.MatchExactly)[0])
+    wait(lambda: page.task is None)
+    stray, late = map(page.tree.topLevelItem(0).child, range(2))
+    assert stray.foreground(2).color().name() == theme().warning
+    assert late.foreground(2).color().name() == theme().muted
+    assert late.text(2) == "Around midnight, 1 September 2025: probably fine"
+    assert page.title.text() == "2025: 1 thing to look at"
 
 
 def test_ticks_decide_what_is_done(window):
