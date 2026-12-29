@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, Signal
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QProgressBar,
+    QRadioButton,
     QSplitter,
     QTreeWidget,
     QTreeWidgetItem,
@@ -29,8 +31,22 @@ from ..i18n import N_, ntr, tr
 from ..library import Archive
 from ..moves import check
 from .calendar import DateField
-from .common import Task, Thumbnails, button, card, day_text, files_text, from_qdate, hint, open_path, size_text, to_qdate
+from .common import (
+    Flow,
+    Task,
+    Thumbnails,
+    button,
+    card,
+    day_text,
+    files_text,
+    from_qdate,
+    hint,
+    open_path,
+    size_text,
+    to_qdate,
+)
 from .dialogs import ApplyDialog
+from .places_bar import plain
 from .theme import theme
 from .viewer import view_folder
 
@@ -47,7 +63,7 @@ NOTES = {
     backfill.OTHER_MONTH: N_("Its date is from another month than its folder"),
     backfill.SHORTENED: N_("The name is too long, and will be cut"),
     backfill.TOO_LONG: N_("Some paths would be too long for some Windows programs"),
-    backfill.ELSEWHERE: N_("In two events: maybe on purpose"),
+    backfill.ELSEWHERE: N_("Maybe on purpose: you choose"),
 }
 PROPOSAL = Qt.ItemDataRole.UserRole
 
@@ -64,6 +80,12 @@ def note_text(proposal: Proposal) -> str:
     if proposal.kind == DUPLICATES:
         texts.insert(0, size_text(proposal.size))
     return " · ".join(filter(None, texts))
+
+
+def told_apart(folders: list[Path]) -> list[str]:
+    """What to call these folders: their names, and the folders above them only as far as they differ."""
+    above = os.path.commonpath([folder.parent for folder in folders])
+    return [folder.relative_to(above).as_posix() for folder in folders]
 
 
 class TidyPage(QWidget):
@@ -155,19 +177,27 @@ class TidyPage(QWidget):
         for signal in (self.start.dateChanged, self.end.dateChanged, self.several.toggled, self.name.textEdited):
             signal.connect(self._edited)
         right_layout.addWidget(self.editor)
+        self.choice = QWidget()
+        choice = QVBoxLayout(self.choice)
+        choice.setContentsMargins(0, 0, 0, 0)
+        self.question = hint()
+        choice.addWidget(self.question)
+        choices = Flow(spacing=18)
+        self.keep_all, *self.keep_in = (QRadioButton() for _ in range(3))
+        for number, made in enumerate((self.keep_all, *self.keep_in)):
+            made.clicked.connect(lambda _=False, number=number: self._choose(number))
+            choices.addWidget(made)
+        choice.addLayout(choices)
+        right_layout.addWidget(self.choice)
         self.actions = QWidget()
-        actions = QHBoxLayout(self.actions)
-        actions.setContentsMargins(0, 0, 0, 0)
+        actions = Flow()
+        self.actions.setLayout(actions)
         self.btn_view = button(tr("View large"), self.view_photos, tr("See its photos one by one."))
-        self.btn_open = button(tr("Open the folder"), lambda: self.current and open_path(self.current.path))
-        self.btn_open_other = button(tr("Open the other folder"), lambda: self.current and self.current.keep and open_path(self.current.keep))
-        self.btn_swap = button(
-            tr("Keep these instead"), self.swap, tr("The files in this folder stay, and the same ones in the other folder go for review.")
-        )
+        self.btn_open = button(tr("Open the folder"), lambda: self.current and open_path(self.current.folders[0]))
+        self.btn_open_other = button("", lambda: self.current and open_path(self.current.folders[-1]))
         self.btn_sort = button(tr("Sort these into events…"), lambda: self.current and self.sort_these.emit(self.current.files))
-        for made in (self.btn_view, self.btn_open, self.btn_open_other, self.btn_swap, self.btn_sort):
+        for made in (self.btn_view, self.btn_open, self.btn_open_other, self.btn_sort):
             actions.addWidget(made)
-        actions.addStretch()
         right_layout.addWidget(self.actions)
         split.addWidget(right)
         split.setSizes([170, 1000])
@@ -319,27 +349,44 @@ class TidyPage(QWidget):
                 text = target.name if target.parent == proposal.path.parent else f"{target.parent.name}/{target.name}"
             item.setText(1, text)
         elif proposal.kind == DUPLICATES:
-            assert proposal.keep is not None
-            item.setText(0, f"{files_text(len(proposal.files))}: {here}")
-            other = proposal.keep.name if proposal.keep.parent == proposal.path.parent else place(proposal.keep)
-            if proposal.keep == proposal.path:
-                other = tr("the same folder")
-            item.setText(1, tr("To the folder for review. They stay in: {folder}", folder=other))
+            self._show_duplicates(item, proposal, here)
         else:
             item.setText(0, f"{files_text(len(proposal.files))}: {here}")
         item.setText(2, note_text(proposal))
         for column in range(3):
             item.setToolTip(column, item.text(column))
+        if proposal.kind == DUPLICATES:
+            item.setToolTip(0, "\n".join(map(place, proposal.folders)))
         item.setForeground(2, QColor(theme().warning if proposal.notes and not proposal.only_information else theme().muted))
         if proposal.can_do:
             flags |= Qt.ItemFlag.ItemIsUserCheckable
             item.setCheckState(0, Qt.CheckState.Checked if proposal.ticked else Qt.CheckState.Unchecked)
         item.setFlags(flags)
 
+    def _show_duplicates(self, item: QTreeWidgetItem, proposal: Proposal, here: str) -> None:
+        """Which files are there twice, and what was chosen: a tick is for keeping only one of each."""
+        files, count = files_text(len(proposal.files)), len(proposal.files)
+        if proposal.keep == proposal.path:
+            item.setText(0, tr("{files}, more than once in “{folder}”", files=files, folder=here))
+            item.setText(1, tr("Only one of each. The rest go for review") if proposal.ticked else tr("As now"))
+            return
+        called = dict(zip(proposal.folders, told_apart(proposal.folders)))
+        first, second = called.values()
+        item.setText(0, tr("{files}: “{first}” and “{second}”", files=files, first=first, second=second))
+        only = ntr(
+            "Only in “{folder}”. The other copy goes for review",
+            "Only in “{folder}”. The other copies go for review",
+            count,
+            folder=called[proposal.keep],
+        )
+        item.setText(1, only if proposal.ticked else tr("As now, in both"))
+
     def _ticked(self, item: QTreeWidgetItem, column: int) -> None:
         proposal = item.data(0, PROPOSAL)
         if proposal and column == 0 and proposal.can_do:
             proposal.ticked = item.checkState(0) == Qt.CheckState.Checked
+            if proposal.kind == DUPLICATES:
+                self._chosen(item)
             self._refresh()
 
     def tick_all(self, on: bool) -> None:
@@ -349,18 +396,22 @@ class TidyPage(QWidget):
                 proposal = item.data(0, PROPOSAL)
                 if proposal.can_do:
                     proposal.ticked = on
-                    item.setCheckState(0, Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+                    self._show_row(item)
         self.tree.blockSignals(False)
+        self._show_editor()
         self._refresh()
 
     def _show_editor(self) -> None:
         proposal = self.current
         self.editor.setVisible(bool(proposal and proposal.kind == RENAME))
+        self.choice.setVisible(bool(proposal and proposal.kind == DUPLICATES))
         self.actions.setVisible(proposal is not None)
         if not proposal:
             return
-        for made in (self.btn_open_other, self.btn_swap):
-            made.setVisible(proposal.kind == DUPLICATES and proposal.keep != proposal.path)
+        self.btn_open.setText(tr("Open the folder"))
+        self.btn_open_other.setVisible(len(proposal.folders) > 1)
+        if proposal.kind == DUPLICATES:
+            self._show_choice(proposal)
         self.btn_sort.setVisible(proposal.kind in (LOOSE, WRONG_MONTH))
         if proposal.kind == RENAME:
             self._filling = True
@@ -382,17 +433,47 @@ class TidyPage(QWidget):
         if proposal and proposal.path.is_dir():
             view_folder(self, self.thumbnails, proposal.path, proposal.files)
 
-    def swap(self) -> None:
-        """Of the files that are in two folders, keep those in this one, and set aside the others."""
+    def _show_choice(self, proposal: Proposal) -> None:
+        """Which copies can stay, by the folders they're in, and which of them do."""
+        self.question.setText(
+            ntr(
+                "Which copy stays? The other isn't deleted: it goes to the folder for review.",
+                "Which copies stay? The others aren't deleted: they go to the folder for review.",
+                len(proposal.files),
+            )
+        )
+        folders = proposal.folders
+        apart = len(folders) > 1
+        self.keep_all.setText(tr("Keep both") if apart else tr("Keep them all"))
+        self.keep_all.setChecked(not proposal.ticked)
+        for made, folder, called in zip(self.keep_in, folders, told_apart(folders)):
+            short = plain(self.fontMetrics().elidedText(called, Qt.TextElideMode.ElideMiddle, 280))
+            made.setText(tr("Only in “{folder}”", folder=short) if apart else tr("Only one of each"))
+            made.setToolTip(called if apart else "")
+            made.setChecked(proposal.ticked and folder == proposal.keep)
+            if apart:
+                opens = self.btn_open if folder == folders[0] else self.btn_open_other
+                opens.setText(tr("Open “{folder}”", folder=short))
+        self.keep_in[1].setVisible(apart)
+
+    def _choose(self, number: int) -> None:
+        """Keep all the copies, for 0, or else only those in the first folder, or in the second."""
         proposal, item = self.current, self.tree.currentItem()
         if self.task or not proposal or proposal.kind != DUPLICATES:
+            self._show_editor()  # a plan is being made of what was chosen before, so that's still what holds
             return
-        proposal.swap()
-        proposal.notes, proposal.ticked = [], True  # it's what the user says now
+        proposal.ticked = number > 0
+        if number and proposal.folders[number - 1] != proposal.keep:
+            proposal.swap()
+        self._chosen(item)
+        self._refresh()
+
+    def _chosen(self, item: QTreeWidgetItem) -> None:
+        item.data(0, PROPOSAL).notes = []  # it's what the user says now
         self.tree.blockSignals(True)
         self._show_row(item)
         self.tree.blockSignals(False)
-        self._refresh()
+        self._show_editor()
 
     def _edited(self, *_) -> None:
         proposal, item = self.current, self.tree.currentItem()

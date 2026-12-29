@@ -54,6 +54,11 @@ class Proposal:
         """How much room the files to set aside take."""
         return sum({path: size for path, _, size in self.copies}.values())
 
+    @property
+    def folders(self) -> list[Path]:
+        """Where the copies are, in the same order whichever of them stay. It's one folder if they're all in it."""
+        return sorted({self.path, self.keep or self.path})
+
     def swap(self) -> None:
         """Keep the copies in this folder, and set aside those in the other one instead."""
         assert self.keep is not None

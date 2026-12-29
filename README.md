@@ -69,7 +69,7 @@ A date comes from the camera, or from the file's name. The file's own date is on
 
 Choose a year, and Ordino proposes what to change: folders to rename, files that are there twice, photos outside any event, and photos from another month. Those within 2 hours of midnight are only mentioned, as the event probably ran late. It reads dates in names such as `27_30-12 Ταξίδι`, `Εκδρομή στις 9-5-2012` and `Πάρτι-Κυριακή 9 Φεβρουαρίου 2014`, and otherwise looks at the photos. What's sure is ticked, and the rest waits for you.
 
-When a photo is in two events, it proposes to keep it in the one of its day. **Keep these instead** turns that round.
+When a photo is in two events, that may be on purpose, so nothing happens until you choose: **Keep both**, or keep it **only in** one of them. If you tick it without choosing, it stays in the event of its day.
 
 ## Is it safe?
 

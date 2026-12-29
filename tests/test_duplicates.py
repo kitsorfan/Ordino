@@ -11,6 +11,7 @@ from ordino.dates import read_media
 from ordino.dupes import mark_duplicates
 from ordino.library import Archive
 from ordino.moves import MOVE, History, check, set_aside
+from ordino.ui.tidy_page import told_apart
 from ordino.ui.viewer import Viewer
 
 from .helpers import photo, tree
@@ -304,6 +305,36 @@ def test_a_copy_that_is_gone_since_keeps_the_other(shared):
     assert make_plan(shared, proposals, "x").moves == []
 
 
+def test_folders_are_told_apart(tmp_path):
+    year = tmp_path / "2018"
+    assert told_apart([year / "Θέματα" / "Α", year / "Θέματα" / "Β"]) == ["Α", "Β"]
+    assert told_apart([year / "8-Αύγουστος" / "Α", year / "9-Σεπτέμβριος" / "Α"]) == ["8-Αύγουστος/Α", "9-Σεπτέμβριος/Α"]
+    assert told_apart([year / "Θέματα" / "Α", year / "Θέματα" / "Α" / "Μέρος"]) == ["Α", "Α/Μέρος"]
+
+
+def test_copies_in_the_same_folder(window, there, monkeypatch):  # noqa: F811
+    agree(monkeypatch)
+    again(there, there.with_name("IMG_1 (1).JPG"))
+    window.refresh()
+    page = window.tidy_page
+    window.go_to(page)
+    page.years.setCurrentRow(0)
+    wait(lambda: page.task is None)
+    page.tick_all(False)
+    (row,) = [
+        section.child(0)
+        for section in map(page.tree.topLevelItem, range(page.tree.topLevelItemCount()))
+        if section.child(0).data(0, Qt.ItemDataRole.UserRole).kind == DUPLICATES
+    ]
+    page.tree.setCurrentItem(row)
+    only, second = page.keep_in
+    assert not second.isVisibleTo(page) and not page.btn_open_other.isVisibleTo(page) and page.keep_all.isChecked()
+    only.click()
+    assert row.text(1) == "Only one of each. The rest go for review"
+    apply(window, page)
+    assert there.exists() and aside(window) == ["12-Δεκέμβριος/8-12 Στολισμός/IMG_1 (1).JPG"]
+
+
 def test_keeping_the_others_in_the_window(window, there, monkeypatch):  # noqa: F811
     agree(monkeypatch)
     other = again(there, there.parent.parent / "9-12 Βόλτα" / "a.jpg")
@@ -316,9 +347,24 @@ def test_keeping_the_others_in_the_window(window, there, monkeypatch):  # noqa: 
     page.tick_all(False)
     page.tree.setCurrentItem(section.child(0))
     goes, stays = page.current.files[0], page.current.copies[0][1]
-    assert {goes, stays} == {there, other} and page.btn_swap.isVisibleTo(page) and not page.btn_apply.isEnabled()
-    page.btn_swap.click()
-    assert stays.parent.name in section.child(0).text(0) and goes.parent.name in section.child(0).text(1)
-    assert section.child(0).checkState(0) == Qt.CheckState.Checked
+    row = section.child(0)
+    assert {goes, stays} == {there, other} and page.choice.isVisibleTo(page) and not page.btn_apply.isEnabled()
+    assert page.keep_all.isChecked() and row.text(1) == "As now, in both"
+    assert row.text(0) == "1 file: “8-12 Στολισμός” and “9-12 Βόλτα”"
+    assert [made.text() for made in page.keep_in] == ["Only in “8-12 Στολισμός”", "Only in “9-12 Βόλτα”"]
+
+    row.setCheckState(0, Qt.CheckState.Checked)  # a tick is for the one that was proposed
+    assert [made.isChecked() for made in page.keep_in] == [folder == stays.parent for folder in page.current.folders]
+    before = row.text(0)
+    page.keep_in[page.current.folders.index(goes.parent)].click()
+    assert row.text(0) == before and row.text(1) == f"Only in “{goes.parent.name}”. The other copy goes for review"
+    page.task = object()  # while a plan is being made, it can't be changed
+    page.keep_all.click()
+    page.task = None
+    assert not page.keep_all.isChecked() and page.current.ticked and page.current.keep == goes.parent
+    page.keep_all.click()
+    assert row.checkState(0) == Qt.CheckState.Unchecked and not page.btn_apply.isEnabled()
+    page.keep_in[page.current.folders.index(goes.parent)].click()
+    assert row.checkState(0) == Qt.CheckState.Checked
     apply(window, page)
     assert goes.exists() and not stays.exists()
