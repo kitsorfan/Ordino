@@ -19,11 +19,11 @@ import re
 # for the repository: until then the app only leads to a new version's page. To change keys, add the
 # new one here in a release that's still signed with the old one; once every copy has that release,
 # the old one can go.
-UPDATE_KEYS: tuple[str, ...] = ()
+UPDATE_KEYS: tuple[str, ...] = ("n8A3rc9/8NK1ep7jZpEmLBBJBmusY5eR6zq18FF+D0E=",)
 
 # Signed with the first key, so a packaged build can prove at start-up that checking signatures works.
 SELF_TEST_MESSAGE = b"Ordino: update signatures work"
-SELF_TEST_SIGNATURE = ""
+SELF_TEST_SIGNATURE = "AYAHRVq80+CZOzxXmcgtK9IEb05HePdFR6O451prHy2wkNT3sqe7Yt8cpLG1e/SYRxCHxqYUWaL8ZPtoSf/7AQ=="
 
 SUMS_NAME = "SHA256SUMS.txt"
 SIGNATURE_NAME = "SHA256SUMS.txt.sig"
