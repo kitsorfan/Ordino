@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.0] - 2026-12-29
+
+- **Duplicates are listed by the event that has them**, such as “Γενέθλια Οδυσσέα, already in Family”, and not all in one pile. “See the other copy” shows the photo in its event.
+- **An event that has some of the new photos already says so**, when you choose where the rest go. They're probably for it too.
+- **Choose which copies stay.** When a photo is in two events, Tidy up proposes to keep it in the one of its day, and “Keep these instead” turns that round.
+- In the folder for review, duplicates are in a folder with their event's name, and their edits (`.xmp`, `.aae`) go along with them.
+- A duplicate is set aside only while its other copy is still there. If that's gone, it's a new photo again.
+- A photo you chose an event for keeps it when another copy comes in. Of two new copies, the one in a folder with an event's name is kept.
+
 ## [1.4.0] - 2026-12-29
 
 - **Change an event that's in the archive already.** “Open an event…” brings its photos back to the list: give it another name or other dates, add the photos you found since, or move some to another event. While you sort new photos, you can also pick an event and tick “Change this event”. Its folder and its photos are renamed to match.
@@ -40,6 +49,7 @@ The first release.
 - **Everything can be undone.** You see every new name before anything happens, nothing is overwritten, and History puts back whole batches.
 - In English and Greek, light and dark, for Windows and Linux.
 
+[1.5.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.5.0
 [1.4.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.4.0
 [1.3.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.3.0
 [1.2.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.2.0
