@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import names
+
 PHOTO_TYPES = {
     ".jpg", ".jpeg", ".jpe", ".png", ".heic", ".heif", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".avif",
     ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf", ".pef",
@@ -46,10 +48,19 @@ class Media:
     duplicate_of: Path | None = None
     event_folder: Path | None = None  # the subfolder it came in, if that's an event: see grouping.event_folder
     keep_anyway: bool = False  # the user wants it sorted, duplicate or not
+    opened: bool = False  # it's in the archive already, in an event that was opened to be changed
+    called: str | None = None  # the name the user gives its file, or "" for one with a number. None: it's up to the app
 
     @property
     def taken(self) -> datetime | None:
         return self.fixed or self.read_date
+
+    @property
+    def given_name(self) -> str:
+        """The name its file has from the user, before or now, that it takes along wherever it goes."""
+        if self.called is not None:
+            return self.called
+        return self.path.stem if self.opened and names.looks_given(self.path.stem) else ""
 
     @property
     def is_video(self) -> bool:

@@ -229,7 +229,7 @@ def make_plan(archive: Archive, proposals: list[Proposal], label: str, rename_fi
         if rename_files:
             paths = [proposal.path / n for n in list_dir(proposal.path)[1] if is_media(n)]
             items = read_many([p for p in paths if p not in aside], archive)
-            plan.moves += before_renaming(proposal.path, plan_event(target, proposal.title, proposal.start, proposal.end, items, rename_all=True))
+            plan.moves += before_renaming(proposal.path, plan_event(target, proposal.title, proposal.start, proposal.end, items))
         if target != proposal.path:
             folders.append(Move(proposal.path, target, FOLDER))
     plan.moves += folders

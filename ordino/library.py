@@ -49,6 +49,14 @@ def walk_media(folder: Path):
         yield from walk_media(folder / name)
 
 
+def subfolders(folder: Path) -> list[str]:
+    """The folders in an event's, such as "Preparation", and "Preparation/Hair" for one inside it."""
+    found = []
+    for name in list_dir(folder)[0]:
+        found += [name, *(f"{name}/{inner}" for inner in subfolders(folder / name))]
+    return found
+
+
 @dataclass(frozen=True)
 class Event:
     """An event's folder, or one of general topics, which have no date."""
@@ -222,7 +230,13 @@ class Archive:
     def topics(self, year: int) -> list[Event]:
         """The general topics of a year. In an archive without months, the years' own folders are that."""
         found = self.years[year].events if year in self.years else []
-        return [event for event in found if event.general or (self.by_topic and not event.start)]
+        return [event for event in found if self.is_topic(event)]
+
+    def event_at(self, path: Path) -> Event | None:
+        return next((event for event in self.events if event.path == path), None)
+
+    def is_topic(self, event: Event) -> bool:
+        return event.general or (self.by_topic and not event.start)
 
     def titles(self) -> list[str]:
         """Names used before, the newest first, to complete new ones from."""

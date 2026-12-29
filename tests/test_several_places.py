@@ -289,7 +289,7 @@ def test_undo_leaves_what_took_a_copys_place(tmp_path):
     history = History(archive)
     outcome = history.apply(Plan("x", [Move(source, target, COPY), Move(source, other)]))
     assert outcome.done == 0 and source.exists() and not other.exists()
-    assert outcome.missed == {target, other}
+    assert not outcome.reached
     source.unlink()
     assert history.next_to_undo() is None  # nothing was done
     assert target.read_bytes() == b"somebody else's"

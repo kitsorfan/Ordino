@@ -19,12 +19,12 @@ class PlaceButton(QPushButton):
     def __init__(self, target: Target, archive: Archive) -> None:
         super().__init__(dot(archive.color or theme().accent), "", objectName="place")
         self.target = target
-        self.full = f"{archive.name} · {target.title}"
+        self.full = f"{archive.name} · {target.name}"
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         when = f"{days_text(target.start, target.end)}\n" if target.start else ""
-        self.setToolTip(f"{self.full}\n{when}{archive.relative(target.folder)}")
+        self.setToolTip(f"{self.full}\n{when}{archive.relative(target.folder / target.part)}")
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -50,7 +50,7 @@ class PlaceList(QWidget):
         layout.addWidget(self.more)
         self.hide()
 
-    def show_places(self, places: list[tuple[Target, Archive]]) -> None:
+    def show_places(self, places: list[tuple[Target, Archive]], explain: bool = True) -> None:
         while self.rows.count():
             row = self.rows.takeAt(0).widget()
             row.hide()  # deleteLater() leaves it in sight until the next event
@@ -69,10 +69,10 @@ class PlaceList(QWidget):
             line.addWidget(away)
             self.rows.addWidget(row)
             self.buttons.append(made)
-        self.more.setVisible(len(places) == 1)
+        self.more.setVisible(explain and len(places) == 1)
         self.setVisible(bool(places))
 
     def mark(self, target: Target | None) -> None:
         """Show which of them the form is about, if it's about one."""
         for made in self.buttons:
-            made.setChecked(target is not None and made.target.same_event(target))
+            made.setChecked(target is not None and made.target.same_place(target))

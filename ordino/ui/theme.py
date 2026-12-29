@@ -402,6 +402,7 @@ QComboBox, QLineEdit {{
 QComboBox:hover, QLineEdit:hover {{ border-color: {t.border_hover}; }}
 QComboBox:focus, QLineEdit:focus {{ border-color: {t.accent}; }}
 QComboBox:disabled, QLineEdit:disabled {{ color: {t.disabled}; background: {t.disabled_bg}; border-color: {t.disabled_border}; }}
+QComboBox QLineEdit {{ background: transparent; border: none; border-radius: 0; padding: 0; }}
 QComboBox QAbstractItemView {{
     background: {t.popup}; border: 1px solid {t.border}; padding: 4px; outline: 0;
     selection-background-color: {t.accent}; selection-color: white;

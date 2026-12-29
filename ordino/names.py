@@ -114,15 +114,45 @@ def title_limit(folder_length: int, digits: int = 3) -> int:
 NUMBERED = re.compile(r"(?:(\d{4}-\d\d-\d\d)_)?(.+)_(\d{3,})$")
 
 
-def file_number(stem: str, title: str) -> int | None:
-    """The number in a file's name, if it's one this app would give a file of the event."""
+def file_parts(stem: str, title: str) -> tuple[str | None, int, int] | None:
+    """(day, number, its digits) in a file's name, if it's one this app would give a file of the event."""
     match = NUMBERED.match(unicodedata.normalize("NFC", stem))
     if not match:
         return None
     ours, theirs = key(file_title(title)), key(match[2])
     if theirs == ours or (len(theirs) >= 8 and ours.startswith(theirs)):  # cut shorter, in a long path
-        return int(match[3])
+        return match[1], int(match[3]), len(match[3])
     return None
+
+
+def file_number(stem: str, title: str) -> int | None:
+    parts = file_parts(stem, title)
+    return parts[1] if parts else None
+
+
+# IMG_1234, DSC01234, P1010001, 20260115_101112_HDR, Image (3), WhatsApp Image 2026-01-15 at 10.11.12
+_FROM_A_CAMERA = re.compile(
+    r"(?:[A-Z]{0,5}[-_]?|(?i:(?:whatsapp )?(?:image|video)|img|photo|foto|vid|dsc|mov|pic|screenshot)[-_ (]*)\d"
+    r"(?:[\d\-_ ().~]|[A-Za-z]{1,2}(?![A-Za-z])|(?i:hdr|burst|cover|edited|copy|pano|portrait))*"
+)
+
+
+def looks_given(stem: str) -> bool:
+    """Whether a person gave the file this name, and not this app or a camera."""
+    return not NUMBERED.match(unicodedata.normalize("NFC", stem)) and not _FROM_A_CAMERA.fullmatch(stem)
+
+
+def given_name(text: str, suffix: str = "") -> str:
+    """What a user typed to call a file, as it can be: without the extension, if that's there too."""
+    text = text.strip()
+    if suffix and key(text).endswith(key(suffix)):
+        text = text[: -len(suffix)]
+    return cut_bytes(clean(text), MAX_FILE_BYTES)
+
+
+def part_name(text: str) -> str:
+    """What a user typed to call a subfolder of an event. With a / it's one inside another."""
+    return "/".join(filter(None, (cut_bytes(clean(name), MAX_FOLDER_BYTES) for name in re.split(r"[/\\]", text))))
 
 
 def month_folder(month: int, language: str = "el") -> str:

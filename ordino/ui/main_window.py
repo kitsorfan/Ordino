@@ -225,6 +225,7 @@ class MainWindow(QMainWindow):
         """Read the archives again after something changed in them."""
         for archive in self.archives.values():
             archive.scan()
+        self.thumbnails.forget()
         self._shown = {}
         for page in (self.sort_page, self.tidy_page, self.history_page):
             page.set_archive(self.archive)

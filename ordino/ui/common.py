@@ -12,9 +12,9 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QDate, QObject, QRunnable, QStandardPaths, Qt, QThread, QThreadPool, QUrl, Signal
+from PySide6.QtCore import QDate, QObject, QPoint, QRect, QRunnable, QSize, QStandardPaths, Qt, QThread, QThreadPool, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
-from PySide6.QtWidgets import QFileDialog, QFrame, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QFileDialog, QFrame, QLabel, QLayout, QPushButton, QWidget
 
 from .. import names
 from ..dates import VIDEO_TYPES, sys_path
@@ -133,6 +133,10 @@ class Thumbnails(QObject):
             self._kept.popitem(last=False)
         self.changed.emit(path)
 
+    def forget(self) -> None:
+        """Read them again: the files may have each other's names now."""
+        self._kept.clear()
+
     def close(self) -> None:
         self._pool.clear()
         self._pool.waitForDone(3000)
@@ -182,6 +186,72 @@ def from_qdate(day: QDate) -> date:
 
 
 # ---------------------------------------------------------------- small widgets
+
+
+class Flow(QLayout):
+    """Widgets in a row, and in another one below when there's no room, as words in a text."""
+
+    def __init__(self, spacing: int = 6) -> None:
+        super().__init__()
+        self._items: list = []
+        self.setSpacing(spacing)
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item) -> None:
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int):
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self) -> Qt.Orientation:
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._place(QRect(0, 0, width, 0), move=False)
+
+    def sizeHint(self) -> QSize:
+        shown = [item.sizeHint() for item in self._items if not item.isEmpty()]
+        width = sum(size.width() for size in shown) + self.spacing() * max(0, len(shown) - 1)
+        return QSize(width, max((size.height() for size in shown), default=0))
+
+    def minimumSize(self) -> QSize:
+        shown = [item.sizeHint() for item in self._items if not item.isEmpty()]
+        return QSize(max((size.width() for size in shown), default=0), max((size.height() for size in shown), default=0))
+
+    def setGeometry(self, rect: QRect) -> None:
+        super().setGeometry(rect)
+        self._place(rect, move=True)
+
+    def _place(self, rect: QRect, move: bool) -> int:
+        """Put them in rect, and give the height they take."""
+        rows: list[list] = [[]]
+        left = 0
+        for item in self._items:
+            if item.isEmpty():  # hidden
+                continue
+            width = item.sizeHint().width()
+            if rows[-1] and left + width > rect.width():
+                rows.append([])
+                left = 0
+            rows[-1].append((item, left))
+            left += width + self.spacing()
+        top = rect.top()
+        for row in rows:
+            tall = max((item.sizeHint().height() for item, _ in row), default=0)
+            for item, left in row if move else []:
+                size = item.sizeHint()
+                item.setGeometry(QRect(QPoint(rect.left() + left, top + (tall - size.height()) // 2), size))
+            top += tall + self.spacing()
+        return top - self.spacing() - rect.top()
 
 
 def card() -> QFrame:

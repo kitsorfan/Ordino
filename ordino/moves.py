@@ -18,7 +18,7 @@ import stat
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -84,6 +84,7 @@ def check(
     targets = Counter(path_key(move.target) for move in plan.moves)
     needed = 0
     listings: dict[Path, set[str]] = {}
+    filled = {path_key(folder) for parent in {m.target.parent for m in plan.moves if m.kind != FOLDER} for folder in (parent, *parent.parents)}
 
     def taken(path: Path) -> bool:
         """Whether something has that name already, however its letters are composed."""
@@ -100,6 +101,8 @@ def check(
             continue
         if targets[path_key(move.target)] > 1:
             problems.append((TWICE, move.target))
+        elif move.kind == FOLDER and path_key(move.target) in filled and path_key(move.target) != path_key(move.source):
+            problems.append((TWICE, move.target))  # a new event is made there by now
         elif path_key(move.target) not in leaving and taken(move.target):
             problems.append((TAKEN, move.target))
         if len(move.target.name.encode("utf-8")) > 255:
@@ -176,56 +179,88 @@ def plan_event(
     new: list[Media],
     existing: list[Media] | None = None,
     copy: bool | set[Media] = False,
-    rename_all: bool = False,
+    was_title: str = "",
+    part: bool = False,
 ) -> list[Move]:
     """Put new files in an event's folder, numbered in the order they were taken.
 
-    If the event's files already have this app's names, they're all numbered again, together. Files
-    named otherwise keep their names, unless rename_all, and the new ones are numbered after them.
+    The event's files that have this app's names are numbered again, together with the new ones. Those
+    named otherwise keep their names. A file the user gives a name gets that instead of a number.
+    Without anything new to number, the others keep the numbers they have, even with one missing.
     The new ones are moved, or copied: all of them, or only those in copy.
+    was_title is what the event was called until now, if that changes. part is for a subfolder of it,
+    where a photo from another day than the event's has its own day in its name.
     """
     existing = list(existing or [])
-    numbers = {media: names.file_number(media.path.stem, title) for media in existing}
-    ours = [m for m in existing if numbers[m] is not None]
-    together = rename_all or len(ours) == len(existing)
+    old = set(existing)
+    has = {m: names.file_parts(m.path.stem, title) or (names.file_parts(m.path.stem, was_title) if was_title else None) for m in existing}
+    numbers = {media: parts[1] if parts else None for media, parts in has.items()}
 
     ordered: list[tuple[tuple, Media]] = []
-    if together:
-        before = datetime.min
-        for media in sorted(existing, key=lambda m: (numbers[m] is None, numbers[m] or 0, natural_key(m.path.name))):
-            before = media.usable_date or before  # one without a date stays after the one it was after
-            ordered.append(((before, 0, numbers[media] or 0, natural_key(media.path.name)), media))
+    before = datetime.min
+    for media in sorted(existing, key=lambda m: (numbers[m] is None, numbers[m] or 0, natural_key(m.path.name))):
+        before = media.usable_date or before  # one without a date stays after the one it was after
+        ordered.append(((before, 0, numbers[media] or 0, natural_key(media.path.name)), media))
     for media in new:
         ordered.append(((media.usable_date or datetime.max, 1, 0, natural_key(media.path.name)), media))
     ordered.sort(key=lambda item: item[0])
 
-    first = 1 if together else max((numbers[m] or 0 for m in ours), default=0) + 1
-    grouped = shots([media for _, media in ordered])
-    digits = names.digits_for(first + len(grouped) - 1)
+    def given(shot: list[Media]) -> str:
+        """The name the user gives it. Those in the folder already keep the one they have, if it isn't another."""
+        return next(filter(None, (m.called if m in old else m.given_name for m in shot)), "")
+
+    kept, grouped = [], []
+    for shot in shots([media for _, media in ordered]):
+        stays = all(m in old and numbers[m] is None and m.called is None for m in shot)
+        (kept if stays else grouped).append(shot)
+    counted = [shot for shot in grouped if not given(shot)]
+    now = [next((numbers[m] for m in shot if numbers.get(m) is not None), None) for shot in counted]
+    again = None in now or any(a >= b for a, b in zip(now, now[1:]))  # type: ignore[operator]
+    digits = names.digits_for(len(counted) if again else max((n or 0 for n in now), default=0))
     limit = names.title_limit(len(str(folder)), digits)
-    old = set(existing)
+    used = {names.key(m.path.stem) for shot in kept for m in shot}
     listings: dict[Path, list[str]] = {}
     moves: list[Move] = []
     before_day = None
-    for number, shot in enumerate(grouped, first):
-        own_day = next((m.usable_date.date() for m in shot if m.usable_date), None)
-        # one without a date gets that of the one before it, so that sorting by name keeps the order
-        day = own_day or before_day or start if (start is None or end is not None) else start
-        before_day = day
-        stem = names.file_stem(title, day, number, digits, limit)
+    count = 0
+    for shot in grouped:
+        day = before_day = day_in_name(shot, before_day, start, end, part)
+        if name := given(shot):
+            stem, copies = name, 2
+            while names.key(stem) in used:
+                stem, copies = f"{name} {copies}", copies + 1
+            used.add(names.key(stem))
+        else:
+            number, width = (count + 1, digits) if again else (now[count], next(p[2] for m in shot if (p := has.get(m))))
+            assert number is not None
+            count += 1
+            if not again and all(names.file_parts(m.path.stem, title) == (day.isoformat() if day else None, number, width) for m in shot):
+                continue  # it's right already, even if its title was cut for another path
+            stem = names.file_stem(title, day, number, width, limit)
         for media in shot:
             kind = COPY if media not in old and (copy is True or copy and media in copy) else MOVE
             wanted = [(media.path, stem + media.path.suffix.lower()), *_sidecars(media, stem, listings)]
-            for source, name in wanted:
-                if source != folder / name and all(m.source != source for m in moves[-8:]):
-                    moves.append(Move(source, folder / name, kind))
+            for source, file in wanted:
+                same = str(source) == str(folder / file) if name else source == folder / file  # its capitals too, if the user says so
+                if not same and all(m.source != source for m in moves[-8:]):
+                    moves.append(Move(source, folder / file, kind))
     return moves
+
+
+def day_in_name(shot: list[Media], before: date | None, start: date | None, end: date | None, part: bool) -> date | None:
+    """The day that goes in the name of a shot's files, for an event with those dates, or a subfolder of one."""
+    when = next((m.usable_date for m in shot if m.usable_date), None)
+    if start and end is None:  # only its first day goes in the names. Up to 5 in the morning is still that day
+        if not part or when is None or start in (when.date(), (when - timedelta(hours=5)).date()):
+            return start
+    # one without a date gets that of the one before it, so that sorting by name keeps the order
+    return when.date() if when else before or start
 
 
 def before_renaming(folder: Path, moves: list[Move]) -> list[Move]:
     """The moves plan_event() makes for a folder's new path, which fits its names to that, but in the one it has now."""
     made = [Move(move.source, folder / move.target.name, move.kind) for move in moves]
-    return [move for move in made if move.source != move.target]
+    return [move for move in made if str(move.source) != str(move.target)]
 
 
 # ---------------------------------------------------------------- doing
@@ -233,7 +268,7 @@ def before_renaming(folder: Path, moves: list[Move]) -> list[Move]:
 
 def rename_new(source: Path, target: Path) -> None:
     """Rename, but never over something else. OSError with EXDEV when target is on another disk."""
-    if exists(target):
+    if exists(target) and not _only_its_capitals(source, target):
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
     if os.name != "nt" and not os.path.isdir(source):
         try:  # unlike rename, link refuses to replace a file that appeared in the meantime
@@ -245,6 +280,11 @@ def rename_new(source: Path, target: Path) -> None:
             os.unlink(source)
             return
     os.rename(sys_path(source), sys_path(target))
+
+
+def _only_its_capitals(source: Path, target: Path) -> bool:
+    """Whether target is the same folder, on a disk that doesn't tell capitals apart."""
+    return path_key(source) == path_key(target) and os.path.isdir(sys_path(source)) and os.path.samefile(sys_path(source), sys_path(target))
 
 
 def remove(path: Path) -> None:
@@ -355,7 +395,7 @@ class Outcome:
 
     done: int = 0
     failed: list[tuple[Path, str]] = field(default_factory=list)
-    missed: set[Path] = field(default_factory=set)  # the targets that nothing was put at, as it failed
+    reached: set[Path] = field(default_factory=set)  # the targets that have their file now
     stopped: bool = False
     batch: Batch | None = None
 
@@ -470,7 +510,6 @@ class History:
                 if move.kind == FOLDER and any(move.source == c or c in move.source.parents for c in cleaned):
                     continue
                 if move.kind == MOVE and move.source in staying:
-                    outcome.missed.add(move.target)
                     continue
                 try:
                     make_folder(move.target.parent)
@@ -481,7 +520,6 @@ class History:
                     break
                 except OSError as exc:
                     outcome.failed.append((swapped.get(move.source, move.source), exc.strerror or str(exc)))
-                    outcome.missed.add(move.target)
                     if move.kind == COPY:
                         staying.add(move.source)
                         write(not_made=True)
@@ -495,6 +533,7 @@ class History:
                     swapped[move.target] = move.source
                 else:
                     swapped.pop(move.source, None)
+                    outcome.reached.add(move.target)
                     outcome.done += 1
                 if move.kind == MOVE:
                     emptied.add(move.source.parent)
@@ -504,11 +543,11 @@ class History:
             if not outcome.stopped:
                 write(finished=True)
             os.fsync(log.fileno())
-        self._remember_dates(plan)
+        self.remember_dates(plan)
         outcome.batch = self.read(file)
         return outcome
 
-    def _remember_dates(self, plan: Plan) -> None:
+    def remember_dates(self, plan: Plan) -> None:
         targets = {move.source: move.target for move in plan.moves}
         corrected = {}
         for media in plan.corrected:

@@ -23,6 +23,9 @@ Free and open source, for Windows and Linux, in English and Greek.
       2026-12-10_Γενέθλια_Οδυσσέα_002.jpg
     2026-12-27_30-Ταξίδι στην Τροία/
       2026-12-27_Ταξίδι_στην_Τροία_001.jpg
+      Το ηλιοβασίλεμα.jpg                             a photo with a name of its own
+      Προετοιμασία/                                   a subfolder of the event
+        2026-12-26_Προετοιμασία_001.jpg
 ```
 
 An archive has a folder for each year, month and event. Ordino keeps to the folders that are there, however they're spelled, and new month folders follow the archive's language.
@@ -41,6 +44,14 @@ An archive has a folder for each year, month and event. Ordino keeps to the fold
 A renovation or a trip comes in as a suggestion for each day. Hold Ctrl and choose the ones that belong together, or set the last day and let Ordino choose those between. They become one event, such as `2026-08-01_13-Ανακαίνιση κουζίνας`, and each photo's name has its own day.
 
 When more photos come later, pick the event again: its folder gets the new days too, and its photos are numbered again. You can also leave the folder's name as it is.
+
+### Change an event
+
+More photos can show that an event was something else. Pick it for them, tick **Change this event**, and give it its new name or dates. To change one without new photos, press **Open an event…**: its photos come back to the list, where you can rename the event, correct dates, add photos, or move some to another event. Its folder and photos are renamed to match, once you check and apply.
+
+**Subfolders** are for the parts of an event, such as “Preparation” in “My wedding”. Type one under the event's name, or select some of its photos and press **Subfolder…**. They have no dates of their own, and the days of their photos don't change the event's.
+
+**Names** are for the photos you want to remember. Select one and press **Name…** or F2. It's called just that, such as `Ο πρώτος χορός.jpg`, and keeps its name when the others are numbered again. An empty name brings back the number.
 
 ### Wrong dates
 

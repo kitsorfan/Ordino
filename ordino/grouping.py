@@ -56,14 +56,39 @@ class Target:
     start: date | None = None  # None for a general topic
     end: date | None = None
     archive: Path | None = None  # the root of the one it's in
-    was: Path | None = None  # its folder now, if it gets other dates as well
+    was: Path | None = None  # its folder now, if it gets another name or other dates as well
+    part: str = ""  # the subfolder of it they go in, such as "Preparation"
+
+    @property
+    def now(self) -> Path:
+        """The event's folder, by the name it has until everything is in it."""
+        return self.was or self.folder
+
+    @property
+    def inside(self) -> Path:
+        """The folder the files are put in, by that name too."""
+        return self.now / self.part if self.part else self.now
+
+    @property
+    def name(self) -> str:
+        return f"{self.title} / {self.part}" if self.part else self.title
+
+    @property
+    def file_title(self) -> str:
+        """What its files are called: those in a subfolder have its name."""
+        return self.part.rsplit("/", 1)[-1] or self.title
 
     def same_event(self, other: Target) -> bool:
-        return self.archive == other.archive and names.key(str(self.was or self.folder)) == names.key(str(other.was or other.folder))
+        return self.archive == other.archive and names.key(str(self.now)) == names.key(str(other.now))
+
+    def same_place(self, other: Target) -> bool:
+        """The same event, and the same subfolder of it."""
+        return self.same_event(other) and names.key(self.part) == names.key(other.part)
 
     def covers(self, days: tuple[date, date] | None) -> bool:
-        """Whether its dates are right for photos of those days. A topic's always are."""
-        return not self.start or not days or (self.start <= days[0] and days[1] <= (self.end or self.start))
+        """Whether its dates are right for photos of those days. A topic's always are, and so are they for a subfolder:
+        what's in that can be from any time."""
+        return bool(self.part) or not self.start or not days or (self.start <= days[0] and days[1] <= (self.end or self.start))
 
 
 @dataclass(eq=False)
@@ -87,8 +112,8 @@ class Group:
         return self.targets[0] if self.targets else None
 
     def place(self, event: Target | None) -> Target | None:
-        """The one of its targets that's this event."""
-        return next((t for t in self.targets if event and t.same_event(event)), None)
+        """The one of its targets that's this event, and this subfolder of it."""
+        return next((t for t in self.targets if event and t.same_place(event)), None)
 
     def same_places(self, other: Group) -> bool:
         return len(self.targets) == len(other.targets) and all(other.place(t) for t in self.targets)
