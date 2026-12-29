@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.5.1] - 2026-12-29
+
+- **An event that ran past midnight is no warning.** On the last night of a month, its photos from up to 2 hours into the next one are only mentioned in Tidy up, as “Around midnight: probably fine”, and a year with nothing else to look at is tidy. The same goes for photos from just before the month began.
+
 ## [1.5.0] - 2026-12-29
 
 - **Duplicates are listed by the event that has them**, such as “Γενέθλια Οδυσσέα, already in Family”, and not all in one pile. “See the other copy” shows the photo in its event.
@@ -49,6 +53,7 @@ The first release.
 - **Everything can be undone.** You see every new name before anything happens, nothing is overwritten, and History puts back whole batches.
 - In English and Greek, light and dark, for Windows and Linux.
 
+[1.5.1]: https://github.com/kitsorfan/Ordino/releases/tag/v1.5.1
 [1.5.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.5.0
 [1.4.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.4.0
 [1.3.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.3.0
