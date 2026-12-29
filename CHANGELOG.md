@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.0] - 2026-12-29
+
+- **Change an event that's in the archive already.** “Open an event…” brings its photos back to the list: give it another name or other dates, add the photos you found since, or move some to another event. While you sort new photos, you can also pick an event and tick “Change this event”. Its folder and its photos are renamed to match.
+- **Subfolders in an event**, such as “Preparation” in “My wedding”. They need no dates, and the days of their photos don't change the event's. Their files are named after the subfolder.
+- **Names for the photos you want to remember.** Select a photo and press “Name…” or F2, or N when it's large. The name takes the place of the event's name and the number, and stays when more photos come. The others keep the event's name, and an empty name brings back the number.
+- Photos that were named by hand keep their names when their event is numbered again.
+- The buttons go to a second line when the window is narrow, instead of making it wider.
+
 ## [1.3.0] - 2026-12-28
 
 - **The same photos in several archives**, or in several events of one. Choose the first event with “Here and elsewhere…”, then another archive, and press “Also to…”. Each place gets its own copy, and its own name and date for the event if you like. A list shows where the photos go, and takes back any of them.
@@ -32,6 +40,7 @@ The first release.
 - **Everything can be undone.** You see every new name before anything happens, nothing is overwritten, and History puts back whole batches.
 - In English and Greek, light and dark, for Windows and Linux.
 
+[1.4.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.4.0
 [1.3.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.3.0
 [1.2.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.2.0
 [1.1.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.1.0
