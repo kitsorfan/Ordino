@@ -97,7 +97,8 @@ class Group:
 
     items: list[Media] = field(default_factory=list)
     dated: bool = True
-    duplicates: bool = False  # files that are in the archive already
+    duplicates: bool = False  # files that are there already
+    holder: Path | None = None  # of duplicates: the event that has the other copies. None: they're only among the new ones
     targets: list[Target] = field(default_factory=list)  # the events chosen for them
     folder: Path | None = None  # the subfolder they came in, if they're together for that
     name: str = ""  # what that suggests to call the event

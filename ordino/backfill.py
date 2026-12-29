@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -10,10 +9,10 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import names
-from .dates import CAMERA, Media, is_media, read_media, sys_path
-from .dupes import Stop, Stopped, find_in_archive, never
+from .dates import CAMERA, Media, is_media, read_media
+from .dupes import Stop, Stopped, find_in_archive, keep_first, never
 from .library import Archive, Event, list_dir, walk_media
-from .moves import FOLDER, MOVE, WINDOWS_PATH_LIMIT, Move, Plan, before_renaming, plan_event
+from .moves import FOLDER, WINDOWS_PATH_LIMIT, Move, Plan, before_renaming, exists, plan_event, set_aside
 
 RENAME, LOOSE, DUPLICATES, WRONG_MONTH = "rename", "loose", "duplicates", "wrong_month"
 
@@ -36,11 +35,23 @@ class Proposal:
     end: date | None = None
     # DUPLICATES
     keep: Path | None = None  # the folder with the copies that stay
-    size: int = 0
+    copies: list[tuple[Path, Path, int]] = field(default_factory=list)  # a file to set aside, the same one that stays, and its size
 
     @property
     def can_do(self) -> bool:
         return self.kind == DUPLICATES or (self.kind == RENAME and self.start is not None and bool(names.clean(self.title)))
+
+    @property
+    def size(self) -> int:
+        """How much room the files to set aside take."""
+        return sum({path: size for path, _, size in self.copies}.values())
+
+    def swap(self) -> None:
+        """Keep the copies in this folder, and set aside those in the other one instead."""
+        assert self.keep is not None
+        self.path, self.keep = self.keep, self.path
+        self.copies = [(stays, path, size) for path, stays, size in self.copies]
+        self.files = list(dict.fromkeys(path for path, _, _ in self.copies))  # one that stayed may be there for several
 
 
 def read_many(paths: list[Path], archive: Archive | None = None, stop: Stop = never, progress=None) -> list[Media]:
@@ -196,13 +207,23 @@ def wrong_month(event: Event, items: list[Media]) -> Proposal | None:
 def propose_duplicates(archive: Archive, within: Path, stop: Stop = never) -> list[Proposal]:
     """Identical files, by the folders they're in. Copies that may be there on purpose aren't ticked."""
     pairs: dict[tuple[Path, Path], Proposal] = {}
-    for found in find_in_archive(archive, within, stop):
-        for extra in found.extra:
-            proposal = pairs.setdefault(
-                (extra.parent, found.keep.parent), Proposal(DUPLICATES, extra.parent, ticked=True, keep=found.keep.parent)
-            )
+    sets = find_in_archive(archive, within, stop)
+    apart = [found.keep for found in sets if any(path.parent != found.keep.parent for path in found.extra)]
+    taken = {media.path: media.usable_date for media in read_many(apart, archive, stop)}
+    for found in sets:
+        when = taken.get(found.keep)
+
+        def rank(path: Path):
+            """As keep_first, but rather in the event that was on when the photo was taken."""
+            copies, general, *rest = keep_first(path)
+            event = archive.event_of(path.parent) if when else None
+            return (copies, general, event.days_from(when.date()) if when and event else 10_000, *rest)
+
+        keep, *extras = sorted((found.keep, *found.extra), key=rank)
+        for extra in extras:
+            proposal = pairs.setdefault((extra.parent, keep.parent), Proposal(DUPLICATES, extra.parent, ticked=True, keep=keep.parent))
             proposal.files.append(extra)
-            proposal.size += found.size
+            proposal.copies.append((extra, keep, found.size))
     for (folder, keep), proposal in pairs.items():
         marked = any(names.looks_like_a_copy(part) for part in folder.relative_to(archive.root).parts)
         if folder != keep and not marked:
@@ -213,14 +234,10 @@ def propose_duplicates(archive: Archive, within: Path, stop: Stop = never) -> li
 
 def make_plan(archive: Archive, proposals: list[Proposal], label: str, rename_files: bool = False) -> Plan:
     """The moves for the approved proposals: files first, then folders."""
-    plan = Plan(label)
-    aside: set[Path] = set()
-    for proposal in proposals:
-        if proposal.kind == DUPLICATES:
-            for path in proposal.files:
-                if path not in aside:
-                    aside.add(path)
-                    plan.moves.append(Move(path, free_name(archive.aside_folder / path.relative_to(archive.root)), MOVE))
+    copies = [copy for proposal in proposals if proposal.kind == DUPLICATES for copy in proposal.copies]
+    aside = {path for path, stays, _ in copies if exists(stays)}  # one that's gone since may have left this the only one
+    wanted = dict.fromkeys(path for path, _, _ in copies if path in aside)
+    plan = Plan(label, set_aside((path, archive.aside_folder / path.relative_to(archive.root)) for path in wanted))
     folders = []
     for proposal in proposals:
         if proposal.kind != RENAME or not proposal.can_do:
@@ -234,15 +251,6 @@ def make_plan(archive: Archive, proposals: list[Proposal], label: str, rename_fi
             folders.append(Move(proposal.path, target, FOLDER))
     plan.moves += folders
     return plan
-
-
-def free_name(path: Path) -> Path:
-    """path, or with (2), (3)... if something is there already from an earlier time."""
-    number, candidate = 2, path
-    while os.path.lexists(sys_path(candidate)):
-        candidate = path.with_name(f"{path.stem} ({number}){path.suffix}")
-        number += 1
-    return candidate
 
 
 def timestamp() -> str:

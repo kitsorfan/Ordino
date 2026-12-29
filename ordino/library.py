@@ -106,6 +106,7 @@ class Archive:
         self.color = color  # what it's told apart by in the window
         self.language = language  # of the folders it makes: the archive's own, or this for an empty one
         self.years: dict[int, Year] = {}
+        self._at: dict[Path, Event] = {}  # the events, by their folders
         self.earlier: list[tuple[int, int, Path]] = []  # (0, 2010, .../-2010): the first and last year in it
         self.corrections = Corrections(root)
 
@@ -132,6 +133,7 @@ class Archive:
                     if re.fullmatch(r"\d{4}", inner):
                         self._scan_year(int(inner), self.root / name / inner, month_names)
         self.earlier.sort(key=lambda item: item[1])
+        self._at = {event.path: event for event in self.events}
         if month_names:
             greek = sum(bool(re.search(r"[Α-Ωα-ωά-ώ]", n)) for n in month_names)
             self.language = "el" if greek * 2 >= len(month_names) else "en"
@@ -234,6 +236,10 @@ class Archive:
 
     def event_at(self, path: Path) -> Event | None:
         return next((event for event in self.events if event.path == path), None)
+
+    def event_of(self, folder: Path) -> Event | None:
+        """The event a folder is in: it's the event's own, or a subfolder of it."""
+        return next((self._at[path] for path in (folder, *folder.parents) if path in self._at), None)
 
     def is_topic(self, event: Event) -> bool:
         return event.general or (self.by_topic and not event.start)

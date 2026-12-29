@@ -20,10 +20,10 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 from . import APP_VERSION, names
-from .dates import SIDECAR_TYPES, Media, sys_path
+from .dates import SIDECAR_TYPES, Media, is_media, sys_path
 from .dupes import CHUNK, Stop, Stopped, full_hash, never, quick_hash
 from .grouping import natural_key
 from .library import Archive, list_dir
@@ -156,19 +156,50 @@ def shots(items: list[Media]) -> list[list[Media]]:
     return result
 
 
-def _sidecars(media: Media, stem: str, listings: dict[Path, list[str]]) -> list[tuple[Path, str]]:
-    """The files that go along with media, and their new names."""
-    folder = media.path.parent
+def _sidecars(path: Path, stem: str, listings: dict[Path, list[str]]) -> list[tuple[Path, str]]:
+    """The files that go along with a photo or video, and their new names."""
+    folder = path.parent
     if folder not in listings:
         listings[folder] = [n for n in list_dir(folder)[1] if os.path.splitext(n)[1].lower() in SIDECAR_TYPES]
     found = []
     for name in listings[folder]:
         base, ending = os.path.splitext(name)
-        if names.key(base) == names.key(media.path.name):
-            found.append((folder / name, f"{stem}{media.path.suffix.lower()}{ending.lower()}"))
-        elif names.key(base) == names.key(media.path.stem):
+        if names.key(base) == names.key(path.name):
+            found.append((folder / name, f"{stem}{path.suffix.lower()}{ending.lower()}"))
+        elif names.key(base) == names.key(path.stem):
             found.append((folder / name, f"{stem}{ending.lower()}"))
     return found
+
+
+def set_aside(wanted: Iterable[tuple[Path, Path]]) -> list[Move]:
+    """Put files in the places wanted for them in the folder for review, or by them if something is there already.
+
+    What belongs to a file goes along, but for what also belongs to one that stays, such as the RAW of a JPEG.
+    """
+    going = dict(wanted)
+    listings: dict[Path, list[str]] = {}
+    staying: dict[Path, set[str]] = {}
+    used: set[str] = set()
+    made: dict[Path, Move] = {}
+
+    def free(path: Path) -> Path:
+        number, candidate = 2, path
+        while path_key(candidate) in used or exists(candidate):
+            candidate = path.with_name(f"{path.stem} ({number}){path.suffix}")
+            number += 1
+        used.add(path_key(candidate))
+        return candidate
+
+    for source, target in going.items():
+        folder, place = source.parent, free(target)
+        made[source] = Move(source, place)
+        if folder not in staying:
+            staying[folder] = {names.key(os.path.splitext(n)[0]) for n in list_dir(folder)[1] if is_media(n) and folder / n not in going}
+        for sidecar, name in _sidecars(source, place.stem, listings):
+            shared = names.key(sidecar.stem) == names.key(source.stem) and names.key(source.stem) in staying[folder]
+            if sidecar not in made and not shared:
+                made[sidecar] = Move(sidecar, free(place.with_name(sidecar.name if place.stem == source.stem else name)))
+    return list(made.values())
 
 
 def plan_event(
@@ -239,7 +270,7 @@ def plan_event(
             stem = names.file_stem(title, day, number, width, limit)
         for media in shot:
             kind = COPY if media not in old and (copy is True or copy and media in copy) else MOVE
-            wanted = [(media.path, stem + media.path.suffix.lower()), *_sidecars(media, stem, listings)]
+            wanted = [(media.path, stem + media.path.suffix.lower()), *_sidecars(media.path, stem, listings)]
             for source, file in wanted:
                 same = str(source) == str(folder / file) if name else source == folder / file  # its capitals too, if the user says so
                 if not same and all(m.source != source for m in moves[-8:]):

@@ -53,6 +53,12 @@ More photos can show that an event was something else. Pick it for them, tick **
 
 **Names** are for the photos you want to remember. Select one and press **Name…** or F2. It's called just that, such as `Ο πρώτος χορός.jpg`, and keeps its name when the others are numbered again. An empty name brings back the number.
 
+### Duplicates
+
+New photos that an archive has already, whatever they're called, are listed by the event that has them, such as “Γενέθλια Οδυσσέα, already in Family”. **See the other copy** shows it there. An event that has some of them says so when you choose where the rest go, as they're probably for it too.
+
+When you apply, they go to the archive's folder for review, in a folder with their event's name, together with their edits (`.xmp`, `.aae`). To put them in another event as well, press **Sort them anyway**.
+
 ### Wrong dates
 
 A date comes from the camera, or from the file's name. The file's own date is only a hint, as copying changes it. A date is marked when it's missing, in the future, too old, 1 January from a clock that started again, or at odds with the file's name.
@@ -63,10 +69,12 @@ A date comes from the camera, or from the file's name. The file's own date is on
 
 Choose a year, and Ordino proposes what to change: folders to rename, files that are there twice, photos outside any event, and photos from another month. It reads dates in names such as `27_30-12 Ταξίδι`, `Εκδρομή στις 9-5-2012` and `Πάρτι-Κυριακή 9 Φεβρουαρίου 2014`, and otherwise looks at the photos. What's sure is ticked, and the rest waits for you.
 
+When a photo is in two events, it proposes to keep it in the one of its day. **Keep these instead** turns that round.
+
 ## Is it safe?
 
 - You see every old and new name before anything happens.
-- Nothing is overwritten, and no photo is deleted. Duplicates go to a folder for review.
+- Nothing is overwritten, and no photo is deleted. Duplicates go to a folder for review, and only while the other copy is still there.
 - Between disks, each file is copied and compared before the original is removed.
 - **History** undoes whole batches, even one cut short by a power cut. It's kept in the archive, in `.ordino`, so it goes where the archive goes.
 

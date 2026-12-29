@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtGui import QColor
@@ -158,8 +159,11 @@ class TidyPage(QWidget):
         self.btn_view = button(tr("View large"), self.view_photos, tr("See its photos one by one."))
         self.btn_open = button(tr("Open the folder"), lambda: self.current and open_path(self.current.path))
         self.btn_open_other = button(tr("Open the other folder"), lambda: self.current and self.current.keep and open_path(self.current.keep))
+        self.btn_swap = button(
+            tr("Keep these instead"), self.swap, tr("The files in this folder stay, and the same ones in the other folder go for review.")
+        )
         self.btn_sort = button(tr("Sort these into events…"), lambda: self.current and self.sort_these.emit(self.current.files))
-        for made in (self.btn_view, self.btn_open, self.btn_open_other, self.btn_sort):
+        for made in (self.btn_view, self.btn_open, self.btn_open_other, self.btn_swap, self.btn_sort):
             actions.addWidget(made)
         actions.addStretch()
         right_layout.addWidget(self.actions)
@@ -298,7 +302,11 @@ class TidyPage(QWidget):
         proposal: Proposal = item.data(0, PROPOSAL)
         assert self.archive is not None
         year = self.archive.years[self.year].path if self.year else self.archive.root
-        here = proposal.path.relative_to(year).as_posix() if proposal.path.is_relative_to(year) else self.archive.relative(proposal.path)
+
+        def place(folder: Path) -> str:
+            return folder.relative_to(year).as_posix() if folder.is_relative_to(year) else self.archive.relative(folder)
+
+        here = place(proposal.path)
         flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
         if proposal.kind == RENAME:
             item.setText(0, proposal.path.name)
@@ -310,8 +318,9 @@ class TidyPage(QWidget):
         elif proposal.kind == DUPLICATES:
             assert proposal.keep is not None
             item.setText(0, f"{files_text(len(proposal.files))}: {here}")
-            same = proposal.keep == proposal.path
-            other = tr("the same folder") if same else self.archive.relative(proposal.keep)
+            other = proposal.keep.name if proposal.keep.parent == proposal.path.parent else place(proposal.keep)
+            if proposal.keep == proposal.path:
+                other = tr("the same folder")
             item.setText(1, tr("To the folder for review. They stay in: {folder}", folder=other))
         else:
             item.setText(0, f"{files_text(len(proposal.files))}: {here}")
@@ -347,7 +356,8 @@ class TidyPage(QWidget):
         self.actions.setVisible(proposal is not None)
         if not proposal:
             return
-        self.btn_open_other.setVisible(proposal.kind == DUPLICATES and proposal.keep != proposal.path)
+        for made in (self.btn_open_other, self.btn_swap):
+            made.setVisible(proposal.kind == DUPLICATES and proposal.keep != proposal.path)
         self.btn_sort.setVisible(proposal.kind in (LOOSE, WRONG_MONTH))
         if proposal.kind == RENAME:
             self._filling = True
@@ -368,6 +378,18 @@ class TidyPage(QWidget):
         proposal = self.current
         if proposal and proposal.path.is_dir():
             view_folder(self, self.thumbnails, proposal.path, proposal.files)
+
+    def swap(self) -> None:
+        """Of the files that are in two folders, keep those in this one, and set aside the others."""
+        proposal, item = self.current, self.tree.currentItem()
+        if self.task or not proposal or proposal.kind != DUPLICATES:
+            return
+        proposal.swap()
+        proposal.notes, proposal.ticked = [], True  # it's what the user says now
+        self.tree.blockSignals(True)
+        self._show_row(item)
+        self.tree.blockSignals(False)
+        self._refresh()
 
     def _edited(self, *_) -> None:
         proposal, item = self.current, self.tree.currentItem()

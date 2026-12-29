@@ -298,9 +298,12 @@ class Viewer(QWidget):
         return False
 
 
-def view_folder(page: QWidget, thumbnails: Thumbnails, folder: Path, files: list[Path] | None = None) -> Viewer | None:
-    """Show the photos of a folder in the archive, or only those files of it, if there are any."""
+def view_folder(
+    page: QWidget, thumbnails: Thumbnails, folder: Path, files: list[Path] | None = None, first: Path | None = None
+) -> Viewer | None:
+    """Show the photos of a folder in the archive, or only those files of it, if there are any. It starts with first."""
     paths = files or sorted(walk_media(folder), key=lambda p: (p.parent != folder, str(p.parent), natural_key(p.name)))
     if not paths:
         return None
-    return Viewer(page.window(), thumbnails, paths, about=lambda row: str(paths[row].parent))
+    row = paths.index(first) if first in paths else 0
+    return Viewer(page.window(), thumbnails, paths, row, about=lambda row: str(paths[row].parent))

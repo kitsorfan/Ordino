@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Container, Iterable
 
 from . import names
 from .dates import Media, is_media, sys_path
@@ -99,8 +100,13 @@ def same_files(sets: Iterable[tuple[int, list[Path]]], stop: Stop = never) -> li
     return result
 
 
-def mark_duplicates(items: list[Media], *archives: Archive, stop: Stop = never) -> int:
-    """Point each new file that's already in one of the archives, or twice among the new ones, at the other copy."""
+def mark_duplicates(items: list[Media], *archives: Archive, stop: Stop = never, settled: Container[Path] = ()) -> int:
+    """Point each new file that's already in one of the archives, or twice among the new ones, at the other copy.
+
+    Of two among the new ones, that in settled stays: the user has chosen an event for it. Otherwise it's rather
+    the one in a folder with an event's name, as that says what it is. Of several in the archives, it's the one
+    in the folder that has the most of the others too: they probably came from there together.
+    """
     with ThreadPoolExecutor(4) as pool:
         there = list(pool.map(lambda archive: files_by_size(archive.root, stop), archives))
     new = {media.path: media for media in items}
@@ -111,10 +117,17 @@ def mark_duplicates(items: list[Media], *archives: Archive, stop: Stop = never) 
             sets.setdefault(media.size, []).append(media.path)
     for size, paths in sets.items():
         paths += [p for found in there for p in found.get(size, []) if p not in new]
+
+    def rank(path: Path):
+        copies, *rest = keep_first(path)
+        return (path not in settled, copies, new[path].event_folder is None, *rest)
+
     count = 0
-    for group in same_files(sets.items(), stop):
-        kept = [p for p in group if p not in new]
-        fresh = sorted((p for p in group if p in new and not new[p].keep_anyway), key=keep_first)
+    groups = same_files(sets.items(), stop)
+    has = Counter(folder for group in groups for folder in {p.parent for p in group if p not in new})
+    for group in groups:
+        kept = sorted((p for p in group if p not in new), key=lambda p: (-has[p.parent], keep_first(p)))
+        fresh = sorted((p for p in group if p in new and not new[p].keep_anyway), key=rank)
         wanted = [p for p in group if p in new and new[p].keep_anyway]
         if not fresh:
             continue
@@ -123,6 +136,14 @@ def mark_duplicates(items: list[Media], *archives: Archive, stop: Stop = never) 
             new[path].duplicate_of = original
             count += 1
     return count
+
+
+def still_there(media: Media) -> bool:
+    """Whether the other copy of a duplicate is where it was found. If it isn't, this one may be the only one left."""
+    try:
+        return media.duplicate_of is not None and os.stat(sys_path(media.duplicate_of)).st_size == media.size
+    except OSError:
+        return False
 
 
 def keep_first(path: Path):
