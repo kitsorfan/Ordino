@@ -6,6 +6,7 @@ import json
 import os
 import re
 from calendar import monthrange
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -86,6 +87,12 @@ class Event:
         if day < self.start:
             return (self.start - day).days
         return max(0, (day - self.end).days)
+
+
+def _years_later(event: Event, years: int) -> str:
+    """An event's name for another year: "New Year 2026" was that of its own."""
+    own = {day.year for day in (event.start, event.end) if day}
+    return re.sub(r"(?<!\d)\d{4}(?!\d)", lambda found: str(int(found[0]) + years) if int(found[0]) in own else found[0], event.title)
 
 
 @dataclass
@@ -228,6 +235,48 @@ class Archive:
         wanted = names.key(names.clean(title))
         found = [e for e in self.events if not e.general and e.start and e.days_from(day) <= within and names.key(e.title) == wanted]
         return sorted(found, key=lambda e: e.days_from(day))
+
+    def like(self, text: str, day: date, within: int | None = 90) -> list[Event]:
+        """The events with every word of text in their names, the closest to a day first. Without within, from any time."""
+        found = [e for e in self.events if not e.general and e.start and (within is None or e.days_from(day) <= within) and names.has_words(e.title, text)]
+        return sorted(found, key=lambda e: e.days_from(day))
+
+    def yearly(self, day: date, within: int = 7) -> dict[str, list[Event]]:
+        """What the events around the same day of other years were called, and those events, the newest first.
+
+        The names of most years come first, then the closest to the day. A year in a name becomes the one of day.
+        An event of over a month says nothing about the day.
+        """
+        found: dict[str, list[Event]] = {}
+        said: dict[str, str] = {}
+        away: dict[str, int] = {}
+        for event in sorted((e for e in self.events if e.start and not e.general), key=lambda e: e.start or day, reverse=True):
+            if not event.title or not event.start or not event.end or (event.end - event.start).days > 31:
+                continue
+            for year in range(event.start.year - 1, event.end.year + 2):  # New Year's Eve is near the January after it
+                if year == day.year or not date.min.year <= year <= date.max.year:
+                    continue
+                then = day.replace(year=year, day=min(day.day, monthrange(year, day.month)[1]))
+                if event.days_from(then) > within:
+                    continue
+                title = _years_later(event, day.year - year)
+                key = names.loose_key(title)
+                said.setdefault(key, title)
+                found.setdefault(key, []).append(event)
+                away[key] = min(away.get(key, within), event.days_from(then))
+                break
+        ranked = sorted(found, key=lambda key: (-len({e.year for e in found[key]}), away[key]))
+        return {said[key]: found[key] for key in ranked}
+
+    def topic_titles(self) -> list[str]:
+        """The names of general topics, those of most years first."""
+        said: dict[str, str] = {}
+        count: Counter[str] = Counter()
+        for year in sorted(self.years, reverse=True):
+            for event in self.topics(year):
+                said.setdefault(names.loose_key(event.title), event.title)
+                count[names.loose_key(event.title)] += 1
+        return [said[key] for key, _ in count.most_common()]
 
     def topics(self, year: int) -> list[Event]:
         """The general topics of a year. In an archive without months, the years' own folders are that."""

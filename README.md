@@ -35,13 +35,14 @@ An archive has a folder for each year, month and event. Ordino keeps to the fold
 0. **Set the folders, once:** the temp folder, where new photos wait, and the archives they go to, such as one for the family and one for the club. Each has a name and a colour.
 1. **Read the temp folder**, or drop another from a camera, a phone or a shared album.
 2. **Look at the suggested events.** A subfolder with a name, such as “Διακοπές στην Ιθάκη”, is one event. Other photos are grouped by the gaps between them. Split, join, or drag photos from one to another. Double-click a photo, or press Space, to see it large, and go to the others with the arrow keys. Rest the mouse on a video, and it plays there without sound.
-3. **Choose its archive and name it**, or pick an event from that month that's in the archive already. The calendar marks the days that have events. Its photos are numbered again, all together, in the order they were taken.
+3. **Choose its archive and name it**, or pick an event from that month that's in the archive already. Type a word or two, and the list shows the events with that name. The calendar marks the days that have events. Its photos are numbered again, all together, in the order they were taken.
+   What comes around every year, such as a birthday, has its name ready: one click, and it's called what it was then.
    Photos for more than one place, such as a wedding for the couple's archive and the family's, get a copy in each: **Here and elsewhere…**, then the other archive, then **Also to…**.
 4. **Check every new name, one archive at a time, and apply.** Move the files, or copy them and keep the originals.
 
 ### Events of many days
 
-A renovation or a trip comes in as a suggestion for each day. Hold Ctrl and choose the ones that belong together, or set the last day and let Ordino choose those between. They become one event, such as `2026-08-01_13-Ανακαίνιση κουζίνας`, and each photo's name has its own day.
+A renovation or a trip comes in as a suggestion for each day. Hold Ctrl and choose the ones that belong together, or tick **Several days**, set the last one, and let Ordino choose those between. They become one event, such as `2026-08-01_13-Ανακαίνιση κουζίνας`, and each photo's name has its own day.
 
 When more photos come later, pick the event again: its folder gets the new days too, and its photos are numbered again. You can also leave the folder's name as it is.
 
@@ -49,7 +50,7 @@ When more photos come later, pick the event again: its folder gets the new days 
 
 More photos can show that an event was something else. Pick it for them, tick **Change this event**, and give it its new name or dates. To change one without new photos, press **Open an event…**: its photos come back to the list, where you can rename the event, correct dates, add photos, or move some to another event. Its folder and photos are renamed to match, once you check and apply.
 
-**Subfolders** are for the parts of an event, such as “Preparation” in “My wedding”. Type one under the event's name, or select some of its photos and press **Subfolder…**. They have no dates of their own, and the days of their photos don't change the event's.
+**Subfolders** are for the parts of an event, such as “Preparation” in “My wedding”. Press **+ Subfolder** and type one, or select some of the event's photos and press **Subfolder…**. They have no dates of their own, and the days of their photos don't change the event's.
 
 **Names** are for the photos you want to remember. Select one and press **Name…** or F2. It's called just that, such as `Ο πρώτος χορός.jpg`, and keeps its name when the others are numbered again. An empty name brings back the number.
 

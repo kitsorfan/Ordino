@@ -90,7 +90,7 @@ def test_photos_that_come_later_make_the_event_longer(window, tmp_path, monkeypa
     add(window, late)
     page.title.setText("ανακαίνιση")
     page._form_changed()
-    assert "pick it above" in page.example.text()
+    assert "pick it above" in page.result.text()
     pick(page, "Ανακαίνιση")
     assert "1–20 December 2026" in page.longer.text() and not page.longer.isHidden()
     page.set_event()

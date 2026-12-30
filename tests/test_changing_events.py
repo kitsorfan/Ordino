@@ -77,7 +77,7 @@ def test_new_photos_show_that_the_event_was_another(window, wedding, tmp_path): 
     page.change.setChecked(True)
     page.title.setText("Γάμος και βάφτιση")
     page._form_changed()
-    assert page.existing and "becomes" in page.example.text()  # it's still about that event
+    assert page.existing and "renames it" in page.result.text()  # it's still about that event
     page.set_event()
     apply(window, page)
     assert not wedding.exists()
@@ -359,7 +359,7 @@ def test_a_subfolder_has_no_say_in_the_events_dates(window, wedding, tmp_path): 
     assert not page.longer.isVisible() and [page.part.itemText(n) for n in range(page.part.count())] == ["Προετοιμασία"]
     assert page.form_target().inside == wedding / "Προετοιμασία"  # the one that's there
     page.part.setEditText("Μπάτσελορ")
-    assert "Makes a subfolder" in page.example.text() and "Μπάτσελορ/\n2026-12-02_Μπάτσελορ_001.jpg" in page.example.text()
+    assert "New subfolder" in page.result.text() and "Μπάτσελορ/\n2026-12-02_Μπάτσελορ_001.jpg" in page.result.toolTip()
     page.set_event()
     apply(window, page)
     assert files(window, WEDDING)[3:] == [

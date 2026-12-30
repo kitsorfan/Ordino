@@ -72,6 +72,12 @@ def loose_key(text: str) -> str:
     return "".join(c for c in decomposed if not unicodedata.combining(c)).replace("ς", "σ")
 
 
+def has_words(name: str, text: str) -> bool:
+    """Whether every word of text, or the start or a part of one, is in name."""
+    there = loose_key(name)
+    return all(word in there for word in loose_key(text).split())
+
+
 # ---------------------------------------------------------------- making names
 
 

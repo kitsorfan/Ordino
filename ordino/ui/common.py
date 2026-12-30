@@ -189,11 +189,15 @@ def from_qdate(day: QDate) -> date:
 
 
 class Flow(QLayout):
-    """Widgets in a row, and in another one below when there's no room, as words in a text."""
+    """Widgets in a row, and in another one below when there's no room, as words in a text.
 
-    def __init__(self, spacing: int = 6) -> None:
+    With fill the rows are as wide as there's room for: those whose policy is Expanding get what's left, or all if none is.
+    """
+
+    def __init__(self, spacing: int = 6, fill: bool = False) -> None:
         super().__init__()
         self._items: list = []
+        self._fill = fill
         self.setSpacing(spacing)
         self.setContentsMargins(0, 0, 0, 0)
 
@@ -247,9 +251,15 @@ class Flow(QLayout):
         top = rect.top()
         for row in rows:
             tall = max((item.sizeHint().height() for item, _ in row), default=0)
+            growing = [item for item, _ in row if item.expandingDirections() & Qt.Orientation.Horizontal] or [item for item, _ in row]
+            spare = rect.width() - sum(item.sizeHint().width() for item, _ in row) - self.spacing() * (len(row) - 1)
+            more = 0  # how far those before it have pushed it
             for item, left in row if move else []:
                 size = item.sizeHint()
-                item.setGeometry(QRect(QPoint(rect.left() + left, top + (tall - size.height()) // 2), size))
+                wider = max(0, spare) // len(growing) if self._fill and item in growing else 0
+                size.setWidth(min(size.width() + wider, rect.width()))
+                item.setGeometry(QRect(QPoint(rect.left() + left + more, top + (tall - size.height()) // 2), size))
+                more += wider
             top += tall + self.spacing()
         return top - self.spacing() - rect.top()
 

@@ -382,6 +382,14 @@ QPushButton#primary:disabled {{ background: {t.primary_disabled}; color: {t.prim
 QPushButton#place {{ text-align: left; padding: 5px 8px; font-weight: 600; }}
 QPushButton#placeAway {{ padding: 5px 8px; border-color: transparent; background: transparent; color: {t.muted}; }}
 QPushButton#placeAway:hover {{ color: {t.text}; background: {t.raised_hover}; }}
+QPushButton#kind {{ padding: 3px 11px; font-size: 9pt; font-weight: 600; color: {t.muted}; }}
+QPushButton#kind:checked {{ color: {t.text}; }}
+QPushButton#nameChip {{
+    background: {tint(t.accent, 0.08)}; border: 1px solid {tint(t.accent, 0.30)}; border-radius: 11px; padding: 2px 10px; font-size: 9pt;
+}}
+QPushButton#nameChip:hover, QPushButton#nameChip:focus {{ background: {tint(t.accent, 0.18)}; border-color: {t.accent}; }}
+QPushButton#link {{ background: transparent; border: none; color: {t.link}; font-size: 9pt; padding: 1px 2px; }}
+QPushButton#link:hover, QPushButton#link:focus {{ text-decoration: underline; }}
 QPushButton#updateNotice {{
     background: {tint(t.accent, 0.14)}; border: 1px solid {tint(t.accent, 0.45)}; border-radius: 10px;
     color: {t.accent_hover}; font-size: 9pt; font-weight: 600; padding: 1px 12px;
@@ -512,7 +520,12 @@ QPushButton#tab {{
 QPushButton#tab:hover {{ color: {t.text}; }}
 QPushButton#tab:checked {{ color: {t.text}; border-bottom: 2px solid {t.accent}; }}
 QLabel#warning {{ color: {t.warning}; font-size: 9pt; }}
-QLabel#preview {{ color: {t.text}; background: {t.raised}; border: 1px solid {t.border}; border-radius: 7px; padding: 8px; font-size: 9pt; }}
+QFrame#result {{ background: {t.raised}; border: 1px solid {t.border}; border-radius: 7px; }}
+QLabel#resultFolder {{ font-weight: 600; }}
+QLabel#tag {{ border-radius: 6px; padding: 1px 7px; font-size: 8pt; font-weight: 600; color: {t.muted}; background: {tint(t.muted, 0.14)}; }}
+QLabel#tag[kind="new"] {{ color: {t.success}; background: {tint(t.success, 0.14)}; }}
+QLabel#tag[kind="add"] {{ color: {t.text}; background: {tint(t.muted, 0.22)}; }}
+QLabel#tag[kind="rename"] {{ color: {t.warning}; background: {tint(t.warning, 0.16)}; }}
 QSplitter::handle {{ background: transparent; }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

@@ -23,9 +23,9 @@ from PySide6.QtGui import QBrush, QColor, QFontMetrics, QIcon, QKeySequence, QPa
 from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
-    QCompleter,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QProgressBar,
-    QRadioButton,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSplitter,
@@ -59,6 +59,7 @@ from ..moves import FOLDER, History, Move, Outcome, Plan, before_renaming, check
 from .calendar import DateField, Days
 from .common import Flow, Task, Thumbnails, button, card, days_text, files_text, from_qdate, hint, open_path, to_qdate, when_text
 from .dialogs import ApplyDialog, FixDatesDialog
+from .event_form import ADD, NEW, RENAME, SAME, EventList, NameChips, NameField, ResultBox
 from .naming import EventPicker, NameDialog, PartField
 from .place_list import PlaceList
 from .preview import HoverPreview
@@ -84,7 +85,10 @@ DOUBTS = {
     dates.ODD: N_("This camera's date is far from all the others."),
 }
 
+ONE_DAY, OF_SEVERAL = "ddd d MMM yyyy", "d MMM yyyy"  # how the form's dates are written: two have to fit in one line
 PlanFor = tuple[Archive, Plan, list[tuple[str, Path]]]
+LISTED = 50  # events with the name typed, at most
+CHIPS = 3  # names to offer for a new event, at most
 
 
 def open_tip() -> str:
@@ -280,6 +284,7 @@ class SortPage(QWidget):
         self._as_picked: tuple[str, date, date | None] | None = None  # what the form said of it then
         self._own_days: tuple[date, date | None] = (date.today(), None)  # what the form says when it isn't about an event picked
         self._borrowed: tuple[str, date, date | None] | None = None  # the name and the days of the one picked last
+        self._part_open = False  # whether the user wants to say a subfolder
         self._parts: dict[Path, list[str]] = {}  # the subfolders of events, as they were read
         self._redated: set[Media] = set()  # photos in the archive whose dates were corrected just now
         self.place: Target | None = None  # which of the events chosen for the group was shown last: another can replace it
@@ -476,95 +481,109 @@ class SortPage(QWidget):
         self.place_list.chosen.connect(self.show_place)
         self.place_list.removed.connect(self.remove_place)
         layout.addWidget(self.place_list)
-        layout.addWidget(QLabel(tr("Which event is it?"), objectName="sectionTitle"))
-        kinds = QHBoxLayout()
-        self.is_event = QRadioButton(tr("An event"))
-        self.is_topic = QRadioButton(tr("A general topic"))
-        self.is_topic.setToolTip(tr("For photos that aren't from one event, such as funny pictures or screenshots."))
-        self.is_event.setChecked(True)
-        self.is_event.toggled.connect(self._kind_changed)
-        kinds.addWidget(self.is_event)
-        kinds.addWidget(self.is_topic)
-        kinds.addStretch()
-        layout.addLayout(kinds)
 
-        layout.addWidget(QLabel(tr("Date"), objectName="fieldLabel"))
-        self.start = DateField("ddd d MMM yyyy")
-        self.end = DateField("ddd d MMM yyyy")
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        question = QLabel(tr("Which event is it?"), objectName="sectionTitle")
+        question.setIndent(0)
+        row.addWidget(question, 1)
+        self.is_event, self.is_topic = QPushButton(tr("Event"), objectName="kind"), QPushButton(tr("Topic"), objectName="kind")
+        self.is_topic.setToolTip(tr("For photos that aren't from one event, such as funny pictures or screenshots."))
+        kinds = QButtonGroup(self)
+        for made in (self.is_event, self.is_topic):
+            made.setCheckable(True)
+            made.setCursor(Qt.CursorShape.PointingHandCursor)
+            kinds.addButton(made)
+            row.addWidget(made)
+        self.is_event.setChecked(True)
+        self.is_event.toggled.connect(self._form_changed)
+        layout.addLayout(row)
+        self.title = NameField()
+        self.title.setPlaceholderText(tr("Find an event, or name a new one"))
+        self.title.setAccessibleName(tr("Name"))
+        self.title.setClearButtonEnabled(True)
+        self.title.setMaxLength(150)
+        self.title.textEdited.connect(self._form_changed)
+        self.title.returnPressed.connect(self._agree)
+        layout.addWidget(self.title)
+        self.chips = NameChips()
+        self.chips.chosen.connect(self._name_chosen)
+        layout.addWidget(self.chips)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel(tr("Date"), objectName="fieldLabel"))
+        row.addStretch()
+        self.several = QCheckBox(tr("Several days"))
+        self.several.setToolTip(tr("Off: only the first day goes in the names. On: each photo's name has its own day."))
+        self.several.toggled.connect(self._form_changed)
+        row.addWidget(self.several)
+        layout.addLayout(row)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.start, self.end, self.dash = DateField(ONE_DAY), DateField(OF_SEVERAL), QLabel("–")
         for field in (self.start, self.end):
             field.picker.archive = lambda: self.archive
             field.picker.others = self._ready_days
             field.picker.span = self._form_days
             field.dateChanged.connect(self._form_changed)
-        layout.addWidget(self.start)
+        row.addWidget(self.start, 1)
+        row.addWidget(self.dash)
+        row.addWidget(self.end, 1)
+        layout.addLayout(row)
         self.date_note = QLabel(objectName="warning", wordWrap=True)
         self.date_note.hide()
         layout.addWidget(self.date_note)
-        self.several = QCheckBox(tr("Several days, until"))
-        self.several.setToolTip(tr("Off: only the first day goes in the names. On: each photo's name has its own day."))
-        self.several.toggled.connect(self._form_changed)
-        layout.addWidget(self.several)
-        layout.addWidget(self.end)
         self.btn_within = button("", self.choose_within, tr("Choose the other suggested events from those days as well, to make one event of them all."))
         layout.addWidget(self.btn_within)
 
         self.near_label = QLabel(objectName="fieldLabel", wordWrap=True)
         layout.addWidget(self.near_label)
-        self.near = QListWidget()
-        self.near.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.near.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.near.setMinimumHeight(90)
-        self.near.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)  # what the rest leaves
-        self.near.itemClicked.connect(self._existing_chosen)
+        self.near = EventList()
+        self.near.picked.connect(self._existing_chosen)
+        self.near.agreed.connect(self._agree)
         self.near.itemDoubleClicked.connect(self._view_event)
         self.near.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.near.customContextMenuRequested.connect(self._near_menu)
+        self.title.down.connect(self.near.enter)
         layout.addWidget(self.near, 1)
-        self.longer = QCheckBox()
-        self.longer.setToolTip(tr("The event gets these photos' days as well, and its folder is renamed to match. Off: its folder's name stays as it is."))
-        self.longer.toggled.connect(lambda _: self._filling or self._form_look())
-        layout.addWidget(self.longer)
 
         layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 10, 0)
         layout.setSpacing(8)
         outer.addLayout(layout)
-        row = QHBoxLayout()
-        row.addWidget(QLabel(tr("Name"), objectName="fieldLabel"))
-        row.addStretch()
+        self.longer = QCheckBox()
+        self.longer.setToolTip(tr("The event gets these photos' days as well, and its folder is renamed to match. Off: its folder's name stays as it is."))
+        self.longer.toggled.connect(lambda _: self._filling or self._form_look())
+        layout.addWidget(self.longer)
         self.change = QCheckBox(tr("Change this event"))
         self.change.setToolTip(
             tr("What you say here is for the event itself: its folder is renamed, and its photos too. Off: another name makes a new event.")
         )
         self.change.toggled.connect(self._change_toggled)
-        row.addWidget(self.change)
-        layout.addLayout(row)
-        self.title = QLineEdit()
-        self.title.setPlaceholderText(tr("Such as: Odysseus's birthday"))
-        self.title.setMaxLength(150)
-        self.title.textEdited.connect(self._form_changed)
-        self.title.returnPressed.connect(lambda: self.set_event(also=self._elsewhere))
-        layout.addWidget(self.title)
-        row = QHBoxLayout()
+        layout.addWidget(self.change)
+        self.part_row = QWidget()
+        row = QHBoxLayout(self.part_row)
+        row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(QLabel(tr("Subfolder"), objectName="fieldLabel"))
         self.part = PartField()
         self.part.setToolTip(tr("For a part of the event, such as its preparation. It has no dates of its own, and doesn't change the event's."))
         self.part.editTextChanged.connect(lambda _: self._filling or self._form_look())
-        self.part.lineEdit().returnPressed.connect(lambda: self.set_event(also=self._elsewhere))
+        self.part.lineEdit().returnPressed.connect(self._agree)
         row.addWidget(self.part, 1)
-        layout.addLayout(row)
-        self.example = QLabel(objectName="preview", wordWrap=True)
-        self.example.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.example)
-        row = QHBoxLayout()
+        layout.addWidget(self.part_row)
+        self.result = ResultBox()
+        self.result.link.setToolTip(self.part.toolTip())
+        self.result.subfolder.connect(self._say_part)
+        layout.addWidget(self.result)
+        row = Flow(fill=True)
         self.btn_unset = button(tr("Not yet"), self.unset_event, tr("Leave these photos where they are for now."))
         self.btn_set = button("", self.set_event)
-        self.btn_set.setMinimumHeight(38)
-        row.addWidget(self.btn_unset)
-        row.addWidget(self.btn_set, 1)
-        layout.addLayout(row)
+        self.btn_set.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.btn_also = button("", lambda: self.set_event(also=True))
-        layout.addWidget(self.btn_also)
+        for made in (self.btn_unset, self.btn_set, self.btn_also):
+            made.setMinimumHeight(38)
+            row.addWidget(made)
+        layout.addLayout(row)
         return form
 
     # ---------------------------------------------------------------- bringing files in
@@ -620,18 +639,12 @@ class SortPage(QWidget):
             self.picked = archive
         group = self.group if user_chose else None
         here = [t for t in group.targets if archive and t.archive == archive.root] if group and changed else []
-        if archive:
-            completer = QCompleter(archive.titles(), self)
-            completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-            completer.setFilterMode(Qt.MatchFlag.MatchContains)
-            completer.activated.connect(lambda _: QTimer.singleShot(0, self._form_changed))
-            self.title.setCompleter(completer)
-            if group and not here and (changed or not group.targets):
-                self._filling = True
-                topic = self._probably_topic(group)
-                self.is_topic.setChecked(topic)
-                self.is_event.setChecked(not topic)
-                self._filling = False
+        if archive and group and not here and (changed or not group.targets):
+            self._filling = True
+            topic = self._probably_topic(group)
+            self.is_topic.setChecked(topic)
+            self.is_event.setChecked(not topic)
+            self._filling = False
         if here and group:  # they go to an event of this archive already
             self.place = here[0]
             self._fill_form(group)
@@ -1052,7 +1065,9 @@ class SortPage(QWidget):
         new = bool(target and group and not group.place(target))
         self.place_list.mark(target)
         self.btn_also.setEnabled(free and new)
-        self.btn_also.setVisible(bool(group and not group.duplicates and (new or not self._opened_group(group)) and (group.targets or len(self.archives) > 1)))
+        there = bool(target and group and group.place(target))  # it can't go there twice
+        possible = bool(group and not group.duplicates and (new or not self._opened_group(group)))
+        self.btn_also.setVisible(possible and not there and bool(group and group.targets or len(self.archives) > 1))
         to = tr("To “{archive}”", archive=archive.name)
         tip = tr("Put these photos in this event of “{archive}”. Nothing moves until you check and apply.", archive=archive.name)
         also, also_tip = tr("Here and elsewhere…"), tr("Put these photos in this event, and then choose another one for them too. Each gets a copy.")
@@ -1430,6 +1445,20 @@ class SortPage(QWidget):
         """Whether the form is for what the event picked becomes, and not only for where photos go."""
         return self.existing is not None and self.change.isChecked()
 
+    def _agree(self) -> None:
+        """Enter does what the button in colour does."""
+        self.set_event(also=self._elsewhere)
+
+    def _name_chosen(self, name: str) -> None:
+        self.title.setText(name)
+        self.title.setFocus()
+        self._form_changed()
+
+    def _say_part(self) -> None:
+        self._part_open = True
+        self._form_look()
+        self.part.setFocus()
+
     def _leave_existing(self) -> None:
         """The form isn't about an event that's there any more."""
         self.existing = None
@@ -1477,6 +1506,7 @@ class SortPage(QWidget):
         self._borrowed = None
         if not typed:
             self.part.setEditText(self.place.part if self.place else "")
+            self._part_open = False
         days = group.days
         undated = sum(m.usable_date is None for m in group.items)
         note = ""
@@ -1559,9 +1589,6 @@ class SortPage(QWidget):
         else:
             self._pick(self.existing, longer=self.longer.isChecked())
 
-    def _kind_changed(self) -> None:
-        self._form_changed()
-
     def _form_changed(self, *_) -> None:
         if self._filling:
             return
@@ -1571,17 +1598,39 @@ class SortPage(QWidget):
         self._show_near()
         self._form_look()
 
+    @property
+    def _typed(self) -> str:
+        """The name the user is looking for, or giving a new event. One that was suggested isn't."""
+        text = self.title.text()
+        return "" if text == self._given or self.existing else names.clean(text)
+
     def _show_near(self) -> None:
+        """List the events there are around then, or those with the name typed if there are any."""
         self.near.clear()
         if not self.archive:
             return
         day = from_qdate(self.start.date())
-        topic = self.is_topic.isChecked()
+        topic, typed = self.is_topic.isChecked(), self._typed
         if topic:
             events = self.archive.topics(day.year)
-        else:  # first those with the name typed, as the photos of a long event come in little by little
+        else:  # first those with the name it has, as the photos of a long event come in little by little
             events = list(dict.fromkeys([*self.archive.called(self.title.text(), day), *self.archive.near(day)]))
         ready = {target.now: target for target in self._ready_near(day, topic)}
+        around = {names.loose_key(said.title) for said in (*events, *ready.values())}
+        if typed:
+            sure = topic or self.group is None or self.group.dated  # if not, the day is only a guess
+            alike = [e for e in events if names.has_words(e.title, typed)] if topic else self.archive.like(typed, day, 90 if sure else None)
+            chosen = {there: target for there, target in ready.items() if names.has_words(target.title, typed)}
+            if alike or chosen:
+                events, ready = alike[:LISTED], chosen
+            else:
+                typed = ""
+        if typed:
+            self.near_label.setText(tr("In “{archive}”, with that name", archive=self.archive.name))
+        else:
+            text = tr("Topics of that year in “{archive}”", archive=self.archive.name) if topic else tr("In “{archive}” around then", archive=self.archive.name)
+            self.near_label.setText(text)
+        self._offer_names(day, topic, around)
         twins = {g.holder: len(g.items) for g in self.groups if g.duplicates}
         chosen = {e.path for e in events if e.path in ready and not ready[e.path].was}  # as they are in the archive
         for target in (t for there, t in ready.items() if there not in chosen):
@@ -1613,6 +1662,38 @@ class SortPage(QWidget):
             item = QListWidgetItem(text)
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.near.addItem(item)
+        self._mark_near()
+
+    def _mark_near(self) -> None:
+        """Keep the event picked marked in the list, and in sight."""
+        for row in range(self.near.count()) if self.existing else ():
+            said = self.near.item(row).data(Qt.ItemDataRole.UserRole)
+            if said is self.existing or (isinstance(said, Target) and isinstance(self.existing, Target) and said.same_event(self.existing)):
+                self.near.setCurrentRow(row)
+                self.near.scrollToItem(self.near.item(row))
+                return
+        self.near.setCurrentRow(-1)
+
+    def _offer_names(self, day: date, topic: bool, around: set[str]) -> None:
+        """Names to give a new event with one click: those of the same days of other years, or that were used before and
+        have the words typed. One that's listed already, by its key in around, is there to be picked instead."""
+        archive, group, typed = self.archive, self.group, self._typed
+        found: list[tuple[str, str]] = []
+        sure = topic or bool(group and group.dated) or day != self._own_days[0]
+        if not archive or not group or group.duplicates or self.existing or (self.title.text() and not typed):
+            pass
+        elif typed:
+            used = [name for name in (archive.topic_titles() if topic else archive.titles()) if names.has_words(name, typed)]
+            used.sort(key=lambda name: not names.loose_key(name).startswith(names.loose_key(typed)))
+            around = around | {names.loose_key(typed)}
+            found = [(name, tr("You've used this name before.")) for name in used]
+        elif topic:
+            found = [(name, tr("A topic of other years.")) for name in archive.topic_titles()]
+        elif sure:
+            for name, events in archive.yearly(day).items():
+                when = [days_text(e.start, e.end) for e in events if e.start]
+                found.append((name, tr("What it was called in other years:") + "\n" + "\n".join(when[:5])))
+        self.chips.offer([(name, tip) for name, tip in found if names.loose_key(name) not in around][:CHIPS])
 
     def _form_days(self) -> tuple[date, date] | None:
         """The days the form says, if they're several."""
@@ -1661,12 +1742,15 @@ class SortPage(QWidget):
         if event.start:
             self._say_days(event.start, event.end)
         self.title.setText(event.title)
+        self.title.setCursorPosition(0)  # a long name is read from its start
         self.existing = event
         self._as_picked = self._said()
         if event.start:
             self._borrowed = self._as_picked
         self.longer.setChecked(longer)
         self._filling = False
+        self._mark_near()
+        self._offer_names(from_qdate(self.start.date()), self.is_topic.isChecked(), set())
         self._form_look()
 
     @property
@@ -1698,47 +1782,62 @@ class SortPage(QWidget):
 
     def _form_look(self) -> None:
         topic = self.is_topic.isChecked()
+        several = not topic and self.several.isChecked()
         self.several.setVisible(not topic)
-        self.end.setVisible(not topic and self.several.isChecked())
+        for made in (self.end, self.dash):
+            made.setVisible(several)
+        if self.start.displayFormat() != (wanted := OF_SEVERAL if several else ONE_DAY):
+            self.start.setDisplayFormat(wanted)
         self.end.setMinimumDate(self.start.date())
         within = len(self._within())
         self.btn_within.setVisible(within > 0)
         self.btn_within.setText(ntr("+ {n} more from those days", "+ {n} more from those days", within))
-        base, days = self._base, self.group.days if self.group else None
+        base, group = self._base, self.group
+        days = group.days if group else None
         self.change.setVisible(self.existing is not None)
         in_part = bool(self.part.currentText().strip())  # what's in a subfolder has no say in the event's dates
         self.longer.setVisible(bool(base and not topic and not in_part and not self.changing and not base.covers(days)))
         if base and base.start and days:
             wide = days_text(min(base.start, days[0]), max(base.end or base.start, days[1]))
             self.longer.setText(tr("Make it longer: {days}", days=wide))
-        name = self.archive.name if self.archive else ""
-        self.near_label.setText(tr("Topics of that year in “{archive}”", archive=name) if topic else tr("In “{archive}” around then", archive=name))
-        group, target = self.group, self.form_target()
+        target = self.form_target()
         self.part.offer(self._parts_of(target) if target else [])
+        self._part_open = self._part_open or in_part
+        self.part_row.setVisible(self._part_open and not (group and group.duplicates))
+        self.result.link.setVisible(not self._part_open)
         if group and group.duplicates:
-            self.example.setText(tr("These are there already. To put them in an event as well, press “Sort them anyway”."))
-        elif target and group and self.archive:
-            shown = next((m for m in group.items if not m.given_name), group.items[0])
-            folder = target.folder / target.part
-            day = day_in_name([shown], None, target.start, target.end, bool(target.part))
-            stem = shown.given_name or names.file_stem(target.file_title, day, 1, limit=names.title_limit(len(str(folder))))
-            known = tr("Makes a new folder:")
-            if target.start and any(e.path != target.folder for e in self.archive.called(target.title, target.start)):
-                known = tr("Makes a new folder. To add to the event with this name instead, pick it above:")
-            if all(m.opened and m.path.parent == target.inside for m in group.items):
-                known = tr("“{folder}” becomes:", folder=target.was.name) if target.was else tr("It's in the archive already:")
-            elif target.was:
-                known = tr("Adds to “{folder}”, which becomes:", folder=target.was.name)
-            elif isinstance(self.existing, Target):
-                known = tr("Adds to the event you chose for other photos:")
-            elif target.folder.is_dir():
-                known = tr("Adds to an event that's there already:")
-                if target.part and not target.inside.is_dir():
-                    known = tr("Makes a subfolder in an event that's there already:")
-            self.example.setText(f"{known}\n{self.archive.name} / {self.archive.relative(folder)}/\n{stem}{shown.path.suffix.lower()}")
+            self.result.say(tr("These are there already. To put them in an event as well, press “Sort them anyway”."))
+        elif target and group:
+            self._show_result(target, group)
         else:
-            self.example.setText(tr("Pick an event above, or type a name for a new one."))
+            self.result.say(tr("Pick an event, or type a name for a new one."))
         self._refresh_buttons()
+
+    def _show_result(self, target: Target, group: Group) -> None:
+        """Say what comes of putting group in target."""
+        assert self.archive is not None
+        shown = next((m for m in group.items if not m.given_name), group.items[0])
+        folder = target.folder / target.part
+        day = day_in_name([shown], None, target.start, target.end, bool(target.part))
+        stem = shown.given_name or names.file_stem(target.file_title, day, 1, limit=names.title_limit(len(str(folder))))
+        kind, tag, note = NEW, tr("New topic") if target.start is None else tr("New event"), ""
+        if target.start and any(e.path != target.folder for e in self.archive.called(target.title, target.start)):
+            note = tr("To add to the event with this name instead, pick it above.")
+        if all(m.opened and m.path.parent == target.inside for m in group.items):
+            kind, tag, note = (RENAME, tr("Renames the event"), "") if target.was else (SAME, tr("No changes yet"), "")
+        elif target.was:
+            kind, tag, note = RENAME, tr("Adds to the event, and renames it"), ""
+        elif isinstance(self.existing, Target):
+            kind, tag, note = ADD, tr("Adds to the event you just chose"), ""
+        elif target.folder.is_dir():
+            kind, tag = ADD, tr("Adds to the event")
+            if target.part and not target.inside.is_dir():
+                kind, tag = NEW, tr("New subfolder in the event")
+        name = f"{target.folder.name}/{target.part}" if target.part else target.folder.name
+        relative = self.archive.relative(folder)
+        above = [self.archive.name, *self.archive.relative(target.folder).split("/")[:-1]]
+        place = tr("It's called “{folder}” now", folder=target.was.name) if target.was else " / ".join(above)
+        self.result.show_folder(kind, tag, name, place, note, f"{self.archive.name} / {relative}/\n{stem}{shown.path.suffix.lower()}")
 
     def form_target(self) -> Target | None:
         """The event the form describes now, and the subfolder of it."""
