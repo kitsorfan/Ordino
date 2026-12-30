@@ -278,6 +278,8 @@ class SortPage(QWidget):
         self.together: Group | None = None  # the suggestions chosen, as the one event they'd be, when they're several
         self.existing: Event | Target | None = None  # the event picked from the list, if the form is still about it
         self._as_picked: tuple[str, date, date | None] | None = None  # what the form said of it then
+        self._own_days: tuple[date, date | None] = (date.today(), None)  # what the form says when it isn't about an event picked
+        self._borrowed: tuple[str, date, date | None] | None = None  # the name and the days of the one picked last
         self._parts: dict[Path, list[str]] = {}  # the subfolders of events, as they were read
         self._redated: set[Media] = set()  # photos in the archive whose dates were corrected just now
         self.place: Target | None = None  # which of the events chosen for the group was shown last: another can replace it
@@ -610,7 +612,9 @@ class SortPage(QWidget):
             self._refresh_list()
 
     def set_archive(self, archive: Archive | None, user_chose: bool = True) -> None:
-        changed, self.archive = archive is not self.archive, archive
+        changed = archive is not self.archive
+        said = self.form_target() if changed and user_chose and self.existing and self.archive and self.archive.root in self.archives else None
+        self.archive = archive
         self._parts = {}
         if user_chose:
             self.picked = archive
@@ -633,6 +637,11 @@ class SortPage(QWidget):
             self._fill_form(group)
         else:
             self._leave_existing()
+            if said and said.start:  # the same event to begin with, and with the days it gets in the other archive
+                self._filling = True
+                self._say_days(said.start, said.end)
+                self._borrowed = self._said()
+                self._filling = False
             self._form_changed()
 
     def dragEnterEvent(self, event) -> None:
@@ -1439,6 +1448,20 @@ class SortPage(QWidget):
         self.end.setDate(to_qdate(end or start))
         self.several.setChecked(bool(end and end > start))
 
+    def _give_days_back(self) -> None:
+        """Another name is another event: the days of the one picked before aren't its own, unless the user said them."""
+        if not self._borrowed:
+            return
+        (name, start, end), (title, first, last) = self._borrowed, self._said()
+        if names.key(title) == names.key(name):
+            return
+        self._borrowed = None
+        if first == start and last in (end, None):
+            before, self._filling = self._filling, True
+            own, until = self._own_days
+            self._say_days(own, until if last or not end else None)
+            self._filling = before
+
     def _probably_topic(self, group: Group) -> bool:
         """An archive without months is one of topics, and so is a subfolder with photos from several months."""
         long = group.folder and group.days and (group.days[1] - group.days[0]).days > 60
@@ -1451,6 +1474,7 @@ class SortPage(QWidget):
         changed = self._said() if typed and self.changing else None
         self._filling = True
         self._leave_existing()
+        self._borrowed = None
         if not typed:
             self.part.setEditText(self.place.part if self.place else "")
         days = group.days
@@ -1467,6 +1491,7 @@ class SortPage(QWidget):
             days = (sure[-1][0],) * 2 if sure else (date.today(),) * 2
         self.date_note.setText(note)
         self.date_note.setVisible(bool(note))
+        self._own_days = (days[0], days[1] if days[1] > days[0] else None)
         target = self.place
         self.place_list.show_places([(t, self._archive_of(t)) for t in group.targets], explain=not self._opened_group(group))
         if not typed:
@@ -1542,6 +1567,7 @@ class SortPage(QWidget):
             return
         if not self.changing:
             self._leave_existing()
+            self._give_days_back()
         self._show_near()
         self._form_look()
 
@@ -1623,7 +1649,10 @@ class SortPage(QWidget):
         return [target for _, target in sorted(found, key=lambda pair: pair[0])]
 
     def _existing_chosen(self, item: QListWidgetItem) -> None:
-        self._pick(item.data(Qt.ItemDataRole.UserRole))
+        if not self._borrowed:
+            self._own_days = self._said()[1:]
+        sure = self.group is None or self.group.dated  # a date that can't be right mustn't go in the event's name
+        self._pick(item.data(Qt.ItemDataRole.UserRole), longer=sure)
 
     def _pick(self, event: Event | Target, longer: bool = True) -> None:
         """Say in the form that it's an event that's there, or one that was chosen for others."""
@@ -1634,6 +1663,8 @@ class SortPage(QWidget):
         self.title.setText(event.title)
         self.existing = event
         self._as_picked = self._said()
+        if event.start:
+            self._borrowed = self._as_picked
         self.longer.setChecked(longer)
         self._filling = False
         self._form_look()
