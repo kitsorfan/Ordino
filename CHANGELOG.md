@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.0] - 2026-12-30
+
+- **Go on where you left off.** Close Ordino before you've applied everything, and the events you chose, the names you gave and the dates you corrected are there the next time. They're kept while you work too, in case the power goes. A photo that was moved or changed in the meantime is left out.
+- **Names from other years.** What comes around every year, such as a birthday, has its name ready under the name field: one click, and it's called what it was then. As you type, the names you've used before are offered there too.
+- **Find an event by its name.** The name comes first in the form now, and typing in it lists the events that have those words. The arrow down goes to them, and Enter agrees.
+- **More room for the events that are there already.** The two dates are in one line, a subfolder is asked for only when you want one, and the event you picked stays in sight. A label says whether the event is new, or gets more photos or another name.
+- A new event no longer gets the dates of the one you had picked before typing its name.
+- Photos without a sure date no longer make an event longer by themselves, such as back to 1 January 2007.
+
 ## [1.5.2] - 2026-12-29
 
 - **Tidy up asks which copy stays**, when a file is there twice: “Keep both”, or only the one in this or that folder. The list names both folders and says what you chose. This takes the place of “Keep these instead”.
@@ -58,6 +67,7 @@ The first release.
 - **Everything can be undone.** You see every new name before anything happens, nothing is overwritten, and History puts back whole batches.
 - In English and Greek, light and dark, for Windows and Linux.
 
+[1.6.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.6.0
 [1.5.2]: https://github.com/kitsorfan/Ordino/releases/tag/v1.5.2
 [1.5.1]: https://github.com/kitsorfan/Ordino/releases/tag/v1.5.1
 [1.5.0]: https://github.com/kitsorfan/Ordino/releases/tag/v1.5.0
