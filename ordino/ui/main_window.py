@@ -124,6 +124,8 @@ class MainWindow(QMainWindow):
         self.sort_page.work_file = unfinished
         self.tidy_page.done.connect(lambda outcome: self._applied(outcome, [self.archive]))
         self.tidy_page.sort_these.connect(self._sort_these)
+        self.sort_page.binned.connect(self.tidy_page.forget_files)
+        self.tidy_page.binned.connect(self.sort_page.forget_files)
         self.history_page.undone.connect(self._undone)
         self.updates.changed.connect(self._show_update_notice)
         self._outcome: Outcome | None = None

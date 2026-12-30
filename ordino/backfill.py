@@ -66,6 +66,12 @@ class Proposal:
         self.copies = [(stays, path, size) for path, stays, size in self.copies]
         self.files = list(dict.fromkeys(path for path, _, _ in self.copies))  # one that stayed may be there for several
 
+    def leave_out(self, gone: set[Path]) -> None:
+        """These files aren't there any more. One whose other copy has gone isn't there twice."""
+        self.copies = [(path, stays, size) for path, stays, size in self.copies if path not in gone and stays not in gone]
+        left = {path for path, _, _ in self.copies} if self.kind == DUPLICATES else set(self.files) - gone
+        self.files = [path for path in self.files if path in left]
+
 
 def read_many(paths: list[Path], archive: Archive | None = None, stop: Stop = never, progress=None) -> list[Media]:
     """read_media for many files at once. Ones that can't be read are left out."""

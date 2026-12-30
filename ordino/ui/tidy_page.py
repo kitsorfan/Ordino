@@ -91,6 +91,7 @@ def told_apart(folders: list[Path]) -> list[str]:
 class TidyPage(QWidget):
     done = Signal(object)  # Outcome
     sort_these = Signal(list)  # paths, for the sorting page
+    binned = Signal(object)  # set[Path]: these went to the recycle bin
 
     def __init__(self, thumbnails: Thumbnails, settings: QSettings, parent=None) -> None:
         super().__init__(parent)
@@ -430,8 +431,27 @@ class TidyPage(QWidget):
 
     def view_photos(self) -> None:
         proposal = self.current
-        if proposal and proposal.path.is_dir():
-            view_folder(self, self.thumbnails, proposal.path, proposal.files)
+        if proposal and proposal.path.is_dir() and not self.task:
+            view_folder(self, self.thumbnails, proposal.path, self._binned, proposal.files)
+
+    def _binned(self, gone: set[Path]) -> None:
+        self.binned.emit(gone)  # first, as the folder of an event that has no photos left goes too
+        self.forget_files(gone)
+
+    def forget_files(self, gone: set[Path]) -> None:
+        """These went to the recycle bin. The proposals stay as they are, ticks and all, but for what was about them."""
+        if self.task or not self.proposals:
+            return
+        chosen = self.current
+        for proposal in self.proposals:
+            proposal.leave_out(gone)
+        self.tree.clear()
+        self._scanned([p for p in self.proposals if (p.path.is_dir() if p.kind == RENAME else p.files)])
+        for section in map(self.tree.topLevelItem, range(self.tree.topLevelItemCount())):
+            for item in map(section.child, range(section.childCount())):
+                if item.data(0, PROPOSAL) is chosen:
+                    self.tree.setCurrentItem(item)
+        self._refresh()
 
     def _show_choice(self, proposal: Proposal) -> None:
         """Which copies can stay, by the folders they're in, and which of them do."""

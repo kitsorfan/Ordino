@@ -9,11 +9,12 @@ from typing import Callable
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap, QPolygonF
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget
 
+from .. import trash
 from ..dates import VIDEO_TYPES
 from ..grouping import natural_key
-from ..i18n import tr
+from ..i18n import ntr, tr
 from ..library import walk_media
 from .common import ImageJob, ImageSignals, Thumbnails, button, open_path
 
@@ -39,10 +40,11 @@ class Action:
     key: Qt.Key
     do: Callable[[int], Files | None]
     can: Callable[[int], bool] = lambda row: True
+    shift: bool = False  # whether its key is for Shift held down as well
 
 
 class Viewer(QWidget):
-    """Covers its window until it's closed. closed tells the row that was shown last."""
+    """Covers its window until it's closed. closed tells the row that was shown last, or -1 if none is left."""
 
     closed = Signal(int)
 
@@ -141,7 +143,7 @@ class Viewer(QWidget):
             return
         left = action.do(self.row)
         if not left or not left[0]:
-            self.row = 0
+            self.row = -1
             self.finish()
             return
         self.paths, self.row = left
@@ -255,7 +257,8 @@ class Viewer(QWidget):
 
     def keyPressEvent(self, event) -> None:
         key = event.key()
-        action = next((a for a in self.actions if a.key == key), None)
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        action = next((a for a in sorted(self.actions, key=lambda a: not a.shift) if a.key == key and (shift or not a.shift)), None)
         if action:
             if not event.isAutoRepeat():
                 self._act(action)
@@ -298,12 +301,53 @@ class Viewer(QWidget):
         return False
 
 
+def say_not_binned(page: QWidget, failed: list[Path]) -> None:
+    text = ntr(
+        "{n} file couldn't go to the recycle bin, and is where it was.",
+        "{n} files couldn't go to the recycle bin, and are where they were.",
+        len(failed),
+    )
+    why = tr("Maybe another program has it open, or its disk has no recycle bin, like a memory card or a network folder.")
+    listed = "\n".join(path.name for path in failed[:5]) + ("\n…" if len(failed) > 5 else "")
+    QMessageBox.warning(page.window(), tr("That didn't work"), f"{text} {why}\n\n{listed}")
+
+
+def put_in_bin(page: QWidget, path: Path) -> bool:
+    """Put one photo in the recycle bin right away, or say that it couldn't go there."""
+    failed = trash.put_all([path]).failed
+    if failed:
+        say_not_binned(page, failed)
+    return not failed
+
+
+def bin_action(do: Callable[[int], Files | None]) -> Action:
+    tip = tr("Take it out of its folder. You can put it back from the recycle bin. (Shift+Delete)")
+    return Action(tr("To the recycle bin"), tip, Qt.Key.Key_Delete, do, shift=True)
+
+
 def view_folder(
-    page: QWidget, thumbnails: Thumbnails, folder: Path, files: list[Path] | None = None, first: Path | None = None
+    page: QWidget,
+    thumbnails: Thumbnails,
+    folder: Path,
+    binned: Callable[[set[Path]], None],
+    files: list[Path] | None = None,
+    first: Path | None = None,
 ) -> Viewer | None:
-    """Show the photos of a folder in the archive, or only those files of it, if there are any. It starts with first."""
-    paths = files or sorted(walk_media(folder), key=lambda p: (p.parent != folder, str(p.parent), natural_key(p.name)))
+    """Show the photos of a folder in the archive, or only those files of it, if there are any. It starts with first.
+
+    binned is told of each photo the user puts in the recycle bin.
+    """
+    paths = list(files or sorted(walk_media(folder), key=lambda p: (p.parent != folder, str(p.parent), natural_key(p.name))))
     if not paths:
         return None
+
+    def to_bin(row: int) -> Files:
+        nonlocal paths
+        path = paths[row]
+        if put_in_bin(page, path):
+            paths = [p for p in paths if p != path]  # another list, as the viewer still shows that one
+            binned({path})
+        return paths, min(row, len(paths) - 1)
+
     row = paths.index(first) if first in paths else 0
-    return Viewer(page.window(), thumbnails, paths, row, about=lambda row: str(paths[row].parent))
+    return Viewer(page.window(), thumbnails, paths, row, about=lambda row: str(paths[row].parent), actions=[bin_action(to_bin)])

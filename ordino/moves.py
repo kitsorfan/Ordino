@@ -20,7 +20,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Container, Iterable
 
 from . import APP_VERSION, names
 from .dates import SIDECAR_TYPES, Media, is_media, sys_path
@@ -169,6 +169,13 @@ def _sidecars(path: Path, stem: str, listings: dict[Path, list[str]]) -> list[tu
         elif names.key(base) == names.key(path.stem):
             found.append((folder / name, f"{stem}{ending.lower()}"))
     return found
+
+
+def left_alone(path: Path) -> list[Path]:
+    """What belonged to a photo or video that has gone, but for what also belongs to one still there, such as its RAW."""
+    there = {names.key(os.path.splitext(n)[0]) for n in list_dir(path.parent)[1] if is_media(n)}
+    shared = names.key(path.stem) in there
+    return [file for file, _ in _sidecars(path, path.stem, {}) if not shared or names.key(file.stem) == names.key(path.name)]
 
 
 def set_aside(wanted: Iterable[tuple[Path, Path]]) -> list[Move]:
@@ -537,7 +544,7 @@ class History:
                     break
                 if move.kind == FOLDER and not folders_started:
                     folders_started = True
-                    cleaned += self._clean_up(emptied)
+                    cleaned += self.clean_up(emptied)
                 if move.kind == FOLDER and any(move.source == c or c in move.source.parents for c in cleaned):
                     continue
                 if move.kind == MOVE and move.source in staying:
@@ -570,7 +577,7 @@ class History:
                     emptied.add(move.source.parent)
                 if progress:
                     progress(number + 1, len(steps))
-            self._clean_up(emptied)
+            self.clean_up(emptied)
             if not outcome.stopped:
                 write(finished=True)
             os.fsync(log.fileno())
@@ -591,11 +598,11 @@ class History:
                     continue
         self.archive.corrections.remember(corrected)
 
-    def _clean_up(self, folders: set[Path]) -> list[Path]:
-        """Remove event folders of the archive that a batch left empty. Undoing it makes them again."""
+    def clean_up(self, folders: set[Path], keep: Container[Path] = ()) -> list[Path]:
+        """Remove those of these event folders of the archive that are empty now. Undoing a batch makes them again."""
         gone = []
         for folder in sorted(folders, key=lambda p: len(p.parts), reverse=True):
-            while folder.is_relative_to(self.archive.root) and len(folder.relative_to(self.archive.root).parts) >= 3:
+            while folder not in keep and folder.is_relative_to(self.archive.root) and len(folder.relative_to(self.archive.root).parts) >= 3:
                 try:
                     os.rmdir(sys_path(folder))  # only ever an empty one
                 except OSError:

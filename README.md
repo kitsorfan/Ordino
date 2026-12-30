@@ -34,7 +34,7 @@ An archive has a folder for each year, month and event. Ordino keeps to the fold
 
 0. **Set the folders, once:** the temp folder, where new photos wait, and the archives they go to, such as one for the family and one for the club. Each has a name and a colour.
 1. **Read the temp folder**, or drop another from a camera, a phone or a shared album.
-2. **Look at the suggested events.** A subfolder with a name, such as “Διακοπές στην Ιθάκη”, is one event. Other photos are grouped by the gaps between them. Split, join, or drag photos from one to another. Double-click a photo, or press Space, to see it large, and go to the others with the arrow keys. Rest the mouse on a video, and it plays there without sound.
+2. **Look at the suggested events.** A subfolder with a name, such as “Διακοπές στην Ιθάκη”, is one event. Other photos are grouped by the gaps between them. Split, join, or drag photos from one to another. Double-click a photo, or press Space, to see it large, and go to the others with the arrow keys. Rest the mouse on a video, and it plays there without sound. A photo that isn't worth keeping goes to the recycle bin with Shift+Delete.
 3. **Choose its archive and name it**, or pick an event from that month that's in the archive already. Type a word or two, and the list shows the events with that name. The calendar marks the days that have events. Its photos are numbered again, all together, in the order they were taken.
    What comes around every year, such as a birthday, has its name ready: one click, and it's called what it was then.
    Photos for more than one place, such as a wedding for the couple's archive and the family's, get a copy in each: **Here and elsewhere…**, then the other archive, then **Also to…**.
@@ -77,7 +77,7 @@ When a photo is in two events, that may be on purpose, so nothing happens until 
 ## Is it safe?
 
 - You see every old and new name before anything happens.
-- Nothing is overwritten, and no photo is deleted. Duplicates go to a folder for review, and only while the other copy is still there.
+- Nothing is overwritten, and no photo is deleted. Those you put in the recycle bin yourself can be put back from there, and on a disk without one, such as a memory card, they stay where they are. Duplicates go to a folder for review, and only while the other copy is still there.
 - Between disks, each file is copied and compared before the original is removed.
 - A photo that was moved or changed while Ordino was closed is left out of the work that comes back.
 - **History** undoes whole batches, even one cut short by a power cut. It's kept in the archive, in `.ordino`, so it goes where the archive goes.

@@ -48,7 +48,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import dates, grouping, names, unfinished
+from .. import dates, grouping, names, trash, unfinished
 from ..backfill import read_many
 from ..dates import MEDIA_TYPES, Media, is_media
 from ..dupes import mark_duplicates, still_there
@@ -64,7 +64,7 @@ from .naming import EventPicker, NameDialog, PartField
 from .place_list import PlaceList
 from .preview import HoverPreview
 from .theme import theme
-from .viewer import Action, Viewer, view_folder
+from .viewer import Action, Files, Viewer, bin_action, put_in_bin, say_not_binned, view_folder
 
 MIME = "application/x-ordino-photos"
 PATH = Qt.ItemDataRole.UserRole + 1
@@ -268,6 +268,7 @@ class SortPage(QWidget):
     other_archive = Signal(object)  # Path: show this archive, as the chosen event is for it
     temp_chosen = Signal(object)  # Path
     came_back = Signal(str)  # what to say of the work that was left unfinished
+    binned = Signal(object)  # set[Path]: these went to the recycle bin
 
     def __init__(self, thumbnails: Thumbnails, settings: QSettings, parent=None) -> None:
         super().__init__(parent)
@@ -289,6 +290,7 @@ class SortPage(QWidget):
         self._part_open = False  # whether the user wants to say a subfolder
         self._parts: dict[Path, list[str]] = {}  # the subfolders of events, as they were read
         self._redated: set[Media] = set()  # photos in the archive whose dates were corrected just now
+        self._gone: set[Path] = set()  # files that went to the recycle bin, whose duplicates haven't been looked at since
         self.place: Target | None = None  # which of the events chosen for the group was shown last: another can replace it
         self._shown: set[Group] = set()  # what the form was filled for
         self._given = ""  # the name it was filled with, to know one that was typed
@@ -416,7 +418,15 @@ class SortPage(QWidget):
         self.btn_include = button(tr("Sort them anyway"), self.include_duplicates, tr("Treat the selected duplicates like the other photos."))
         self.btn_copy = button(tr("See the other copy"), self.view_copy, tr("Shows it large, with the other photos of the event it's in."))
         self.btn_remove = button(tr("Leave out"), self.remove_selected, tr("Take the selected photos off this list. The files stay where they are."))
-        self.tools = (self.btn_new, self.btn_split, self.btn_join, self.btn_part, self.btn_dates, self.btn_copy, self.btn_include, self.btn_remove)
+        self.btn_bin = button(
+            tr("To the recycle bin"),
+            self.bin_selected,
+            tr("Take the selected photos out of their folder. You can put them back from the recycle bin. (Shift+Delete)"),
+        )
+        self.tools = (
+            self.btn_new, self.btn_split, self.btn_join, self.btn_part, self.btn_dates,
+            self.btn_copy, self.btn_include, self.btn_remove, self.btn_bin,
+        )  # fmt: skip
         for made in self.tools:
             tools.addWidget(made)
         middle_layout.addLayout(tools)
@@ -439,7 +449,7 @@ class SortPage(QWidget):
         self.grid.customContextMenuRequested.connect(self._grid_menu)
         self.grid.selectionModel().selectionChanged.connect(lambda *_: self._refresh_buttons())
         self.model.modelReset.connect(self._refresh_buttons)
-        keys = {Qt.Key.Key_Delete: self.remove_selected, Qt.Key.Key_F2: self.name_photos}
+        keys = {Qt.Key.Key_Delete: self.remove_selected, "Shift+Delete": self.bin_selected, Qt.Key.Key_F2: self.name_photos}
         keys |= dict.fromkeys((Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter), self.view_photo)
         for key, slot in keys.items():  # given together with the slot, the context would be ignored
             shortcut = QShortcut(QKeySequence(key), self.grid, context=Qt.ShortcutContext.WidgetShortcut)
@@ -1038,7 +1048,8 @@ class SortPage(QWidget):
         self.gap.setEnabled(self.task is None)
         for made in (self.btn_new, self.btn_split, self.btn_join, self.btn_part, self.btn_dates, self.btn_name):
             made.setVisible(not twins)
-        self.btn_remove.setEnabled(free and chosen > 0)
+        for made in (self.btn_remove, self.btn_bin):
+            made.setEnabled(free and chosen > 0)
         self.btn_set.setEnabled(free and not twins and bool(names.clean(self.title.text())))
         self.btn_unset.setVisible(bool(group and group.targets))
         opened = bool(group and self._opened_group(group))
@@ -1226,6 +1237,59 @@ class SortPage(QWidget):
             group.items = [m for m in group.items if m not in gone]
         self.groups = [g for g in self.groups if g.items]
 
+    def bin_selected(self) -> None:
+        """Put the photos selected in the recycle bin. It asks first if they're several, as some may be out of sight."""
+        chosen, row, shown = [m.path for m in self.selected()], self._first_selected(), self._shown
+        if not chosen or self.task:
+            return
+        if len(chosen) > 1 and not self._sure(tr("Put {files} in the recycle bin?", files=files_text(len(chosen)))):
+            return
+
+        def then(done: trash.Binned) -> None:
+            if done.gone:
+                self._binned(done.gone)
+            if done.gone and self._shown & shown:  # go on from there, and not from the top: → is for the one that took its place
+                before = self.model.index(min(row, len(self.model.items)) - 1)
+                self.grid.selectionModel().setCurrentIndex(before, QItemSelectionModel.SelectionFlag.NoUpdate)
+                self.grid.scrollTo(self.model.index(min(row, len(self.model.items) - 1)))
+            if done.failed:
+                say_not_binned(self, done.failed)
+
+        self._run(lambda stop, progress: trash.put_all(chosen, stop, progress), then)
+
+    def _binned(self, gone: set[Path]) -> None:
+        self.forget_files(gone)
+        self.binned.emit(gone)
+
+    def forget_files(self, gone: set[Path]) -> None:
+        """These went to the recycle bin. The folder of an event that has none left goes too, unless others are for it."""
+        ours = {m for m in self.items if m.path in gone}
+        changed = bool(ours)
+        self._forget(ours)
+        wanted = {folder for group in self.groups for target in group.targets for folder in (target.now, target.inside)}
+        for archive in self.archives.values():
+            if History(archive).clean_up({path.parent for path in gone}, wanted):
+                archive.scan()
+                changed = True
+        self._parts = {}
+        self._gone |= gone
+        if changed:  # or else the name being typed would be lost for nothing
+            self._refresh_list()
+        self._look_for_others()
+
+    def _look_for_others(self) -> None:
+        """A duplicate of a file that went to the recycle bin may be the only one left: then it's a new photo again."""
+        if self.task or self.viewer:  # it's done after that, as it changes the list
+            return
+        gone, self._gone = self._gone, set()
+        if any(m.duplicate_of in gone for m in self.items):
+            self._run(lambda stop, _: self._look_again(stop), self._found_others)
+
+    def _found_others(self, lost: list[Media]) -> None:
+        self._not_duplicates([m for m in lost if not m.duplicate_of])
+        self._refresh_list()
+        self._look_for_others()
+
     def fix_dates(self) -> None:
         group = self.group
         if not group:
@@ -1385,6 +1449,7 @@ class SortPage(QWidget):
             ),
             Action(tr("Name…"), tr("Give it a name of its own. (N)"), Qt.Key.Key_N, self._name_viewed, lambda _: self.btn_name.isVisibleTo(self)),
             Action(tr("Leave out"), tr("Take it off this list. The file stays where it is. (Delete)"), Qt.Key.Key_Delete, self._leave_out_viewed),
+            bin_action(self._bin_viewed),
         ]
         self.viewer = Viewer(self.window(), self.thumbnails, self._paths(), row, self._about_viewed, actions)
         self.viewer.closed.connect(self._viewed)
@@ -1407,10 +1472,20 @@ class SortPage(QWidget):
         self._ask_name([self.model.items[row]])
         return self._paths(), row
 
-    def _leave_out_viewed(self, row: int) -> tuple[list[Path], int] | None:
+    def _leave_out_viewed(self, row: int) -> Files | None:
         shown = self._shown
         self._only(row)
         self.remove_selected()
+        return self._left(row, shown)
+
+    def _bin_viewed(self, row: int) -> Files | None:
+        shown, path = self._shown, self.model.items[row].path
+        if put_in_bin(self, path):
+            self._binned({path})
+        return self._left(row, shown)
+
+    def _left(self, row: int, shown: set[Group]) -> Files | None:
+        """The photos to go on with, once one has gone from the event that was shown."""
         if not self.items or not self._shown & shown:
             return None  # that was the last one of the event
         return self._paths(), min(row, len(self.model.items) - 1)
@@ -1418,10 +1493,11 @@ class SortPage(QWidget):
     def _viewed(self, row: int) -> None:
         """Select the photo seen last, unless it's one of several that were selected before."""
         self.viewer = None
-        if row < len(self.model.items):
+        if 0 <= row < len(self.model.items):
             if not self.grid.selectionModel().isSelected(self.model.index(row)):
                 self._only(row)
             self.grid.scrollTo(self.model.index(row))
+        self._look_for_others()
 
     def view_copy(self) -> None:
         """Show the other copy of the duplicate selected, or of the first one, among the photos of its event."""
@@ -1432,18 +1508,18 @@ class SortPage(QWidget):
         other = media.duplicate_of
         archive = self._archive_with(other)
         event = archive.event_of(other.parent) if archive else None
-        view_folder(self, self.thumbnails, event.path if event else other.parent, None if event else [other], other)
+        view_folder(self, self.thumbnails, event.path if event else other.parent, self._binned, None if event else [other], other)
 
     def _view_event(self, item: QListWidgetItem) -> None:
         if isinstance(event := item.data(Qt.ItemDataRole.UserRole), Event):
-            view_folder(self, self.thumbnails, event.path)
+            view_folder(self, self.thumbnails, event.path, self._binned)
 
     def _near_menu(self, where) -> None:
         item = self.near.itemAt(where)
         event = item.data(Qt.ItemDataRole.UserRole) if item else None
         if isinstance(event, Event):
             menu = QMenu(self)
-            menu.addAction(tr("See its photos"), lambda: view_folder(self, self.thumbnails, event.path))
+            menu.addAction(tr("See its photos"), lambda: view_folder(self, self.thumbnails, event.path, self._binned))
             menu.addAction(tr("Open it, to change it"), lambda: self.open_event(event)).setEnabled(self.task is None)
             menu.addAction(tr("Open the folder"), lambda: open_path(event.path))
             menu.exec(self.near.viewport().mapToGlobal(where))
