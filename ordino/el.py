@@ -379,7 +379,7 @@ TRANSLATIONS: dict[str, str | tuple[str, str]] = {
     "About {app}": "Σχετικά με το {app}",
     "Version {version}": "Έκδοση {version}",
     "Sorts photos into events, in a tidy archive.": "Τακτοποιεί φωτογραφίες σε εκδηλώσεις, σε ένα νοικοκυρεμένο αρχείο.",
-    "Made by Kitsos Orfanopoulos. Free, under the MIT License.": "Από τον Κίτσο Ορφανόπουλο. Δωρεάν, με άδεια MIT.",
+    "Made by Kitsos Orfanopoulos ({site}). Free, under the MIT License.": "Από τον Κίτσο Ορφανόπουλο ({site}). Δωρεάν, με άδεια MIT.",
     "Licenses": "Άδειες χρήσης",
     "Close": "Κλείσιμο",
     "Check for updates automatically": "Αυτόματος έλεγχος για ενημερώσεις",

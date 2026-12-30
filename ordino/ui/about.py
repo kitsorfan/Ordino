@@ -18,6 +18,7 @@ from .common import button, hint, open_path, size_text
 from .theme import app_icon, theme
 
 HOMEPAGE = f"https://github.com/{REPO}"
+AUTHOR_SITE = "www.kitsorfan.com"
 INSTALL_HINTS = {
     "setup": N_("Ordino will close, install the new version, and open again."),
     "appimage": N_("The new AppImage will take this one's place, and open."),
@@ -45,12 +46,12 @@ class AboutDialog(QDialog):
         layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(QLabel(APP_NAME, objectName="aboutTitle"), 0, Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(QLabel(tr("Version {version}", version=APP_VERSION), objectName="hint"), 0, Qt.AlignmentFlag.AlignCenter)
+        link = f"<a style='color:{theme().link}' href='{{}}'>{{}}</a>"
         text = QLabel(
-            "<p>{}</p><p>{}</p><p><a style='color:{}' href='{}'>GitHub</a></p>".format(
+            "<p>{}</p><p>{}</p><p>{}</p>".format(
                 tr("Sorts photos into events, in a tidy archive."),
-                tr("Made by Kitsos Orfanopoulos. Free, under the MIT License."),
-                theme().link,
-                HOMEPAGE,
+                tr("Made by Kitsos Orfanopoulos ({site}). Free, under the MIT License.", site=link.format(f"https://{AUTHOR_SITE}", AUTHOR_SITE)),
+                link.format(HOMEPAGE, "GitHub"),
             )
         )
         text.setAlignment(Qt.AlignmentFlag.AlignCenter)
