@@ -234,6 +234,19 @@ TRANSLATIONS: dict[str, str | tuple[str, str]] = {
     "Put the selected photos in a subfolder of their event, such as “Preparation”.": "Οι επιλεγμένες φωτογραφίες μπαίνουν σε υποφάκελο της εκδήλωσής τους, π.χ. «Προετοιμασία».",
     "Which subfolder of “{event}” is it for?": ("Σε ποιον υποφάκελο της «{event}» πάει;", "Σε ποιον υποφάκελο της «{event}» πάνε αυτές;"),
     "They go to: {folder}": "Θα πάνε στο: {folder}",
+    # what isn't applied yet, when the app opens again
+    "Here's what you hadn't applied yet: {events}, {files}.": "Όσα δεν είχατε εφαρμόσει ακόμα: {events}, {files}.",
+    "Here are the photos you were sorting: {files}.": "Οι φωτογραφίες που τακτοποιούσατε: {files}.",
+    "{n} event": ("{n} εκδήλωση", "{n} εκδηλώσεις"),
+    "{n} photo has moved or changed since, and was left out.": (
+        "{n} φωτογραφία μετακινήθηκε ή άλλαξε στο μεταξύ, και έμεινε εκτός.",
+        "{n} φωτογραφίες μετακινήθηκαν ή άλλαξαν στο μεταξύ, και έμειναν εκτός.",
+    ),
+    "Choose {n} event again: its folder isn't there now.": (
+        "Ορίστε ξανά {n} εκδήλωση: ο φάκελός της δεν είναι εκεί τώρα.",
+        "Ορίστε ξανά {n} εκδηλώσεις: οι φάκελοί τους δεν είναι εκεί τώρα.",
+    ),
+    "The photos you were sorting aren't there now. Is their disk connected?": "Οι φωτογραφίες που τακτοποιούσατε δεν είναι εκεί τώρα. Είναι συνδεδεμένος ο δίσκος τους;",
     # photos with a name of their own
     "Name…": "Όνομα…",
     "Name a photo": "Όνομα φωτογραφίας",

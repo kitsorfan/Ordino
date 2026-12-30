@@ -48,7 +48,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import dates, grouping, names
+from .. import dates, grouping, names, unfinished
 from ..backfill import read_many
 from ..dates import MEDIA_TYPES, Media, is_media
 from ..dupes import mark_duplicates, still_there
@@ -89,6 +89,7 @@ ONE_DAY, OF_SEVERAL = "ddd d MMM yyyy", "d MMM yyyy"  # how the form's dates are
 PlanFor = tuple[Archive, Plan, list[tuple[str, Path]]]
 LISTED = 50  # events with the name typed, at most
 CHIPS = 3  # names to offer for a new event, at most
+KEEP_AFTER = 2000  # milliseconds after a change, to write down what isn't applied yet
 
 
 def open_tip() -> str:
@@ -266,6 +267,7 @@ class SortPage(QWidget):
     done = Signal(object, list)  # Outcome, and the archives it was in
     other_archive = Signal(object)  # Path: show this archive, as the chosen event is for it
     temp_chosen = Signal(object)  # Path
+    came_back = Signal(str)  # what to say of the work that was left unfinished
 
     def __init__(self, thumbnails: Thumbnails, settings: QSettings, parent=None) -> None:
         super().__init__(parent)
@@ -292,6 +294,12 @@ class SortPage(QWidget):
         self._given = ""  # the name it was filled with, to know one that was typed
         self.viewer: Viewer | None = None
         self._filling = False
+        self.work_file: Path | None = None  # where to keep what isn't applied yet
+        self._ours = False  # whether that file is about what's in the list
+        self._keep_later = QTimer(self)
+        self._keep_later.setSingleShot(True)
+        self._keep_later.setInterval(KEEP_AFTER)
+        self._keep_later.timeout.connect(self.keep_work)
         self.setAcceptDrops(True)
 
         outer = QVBoxLayout(self)
@@ -906,6 +914,7 @@ class SortPage(QWidget):
                 self.group_list.item(row).setSelected(True)
         self.group_list.blockSignals(False)
         self._group_chosen()
+        self._keep_soon()
 
     def _describe(self, item: QListWidgetItem, group: Group) -> None:
         second = files_text(len(group.items))
@@ -1301,6 +1310,7 @@ class SortPage(QWidget):
         for row, group in enumerate(self.groups):
             self._describe(self.group_list.item(row), group)
         self._form_look()
+        self._keep_soon()
 
     def _parts_of(self, target: Target) -> list[str]:
         """The subfolders an event has, and those chosen for it just now."""
@@ -2142,7 +2152,70 @@ class SortPage(QWidget):
     def unsaved(self) -> bool:
         return any(self._ready_to_apply(g) for g in self.groups) or any(m.called is not None for m in self.items)
 
+    # ---------------------------------------------------------------- what isn't applied yet, for the next time
+
+    def _keep_soon(self) -> None:
+        if self.work_file:
+            self._keep_later.start()
+
+    def keep_work(self) -> bool:
+        """Write down the events that were chosen and the dates that were corrected. Gives whether they're safe."""
+        self._keep_later.stop()
+        if not self.unsaved and not any(m.fixed for m in self.items if not m.opened):
+            if self._ours and self.work_file:
+                self._ours = False
+                self.work_file.unlink(missing_ok=True)
+            return True
+        if not self.work_file:
+            return False
+        try:
+            unfinished.save(self.work_file, self.items, self.groups, self._redated)
+        except OSError:
+            return False
+        self._ours = True
+        return True
+
+    def bring_back(self) -> None:
+        """Go on from where the user was when the app was closed."""
+        data = unfinished.load(self.work_file) if self.work_file else None
+        if not data or self.items or self.task or not self.archive:
+            return
+        archives = dict(self.archives)
+
+        def work(stop, progress):
+            found = unfinished.bring_back(data, archives, stop, progress)
+            settled = {m.path for g in found.groups if g.targets for m in g.items}
+            mark_duplicates(found.items, *archives.values(), stop=stop, settled=settled)
+            return found
+
+        self._run(work, self._brought_back)
+
+    def _brought_back(self, found: unfinished.Work) -> None:
+        if not found.items:
+            self.came_back.emit(tr("The photos you were sorting aren't there now. Is their disk connected?") if found.lost else "")
+            return
+        self.items, self.groups, self._redated, self._ours = found.items, found.groups, found.redated, True
+        dates.doubt_together([m for m in self.items if not m.opened])
+        placed = {m for g in self.groups for m in g.items}
+        for group in self.groups:
+            group.items = [m for m in group.items if not m.duplicate_of]
+        rest = [m for m in self.items if m not in placed and not m.duplicate_of]  # they were duplicates then
+        self.groups = grouping.put_back(self.groups, rest, self.gap_time, self.by_folder.isChecked())
+        self._gather_duplicates()
+        self._refresh_list(select=next((g for g in self.groups if not g.targets), 0))
+        if ready := [g for g in self.groups if self._ready_to_apply(g)]:
+            events, files = ntr("{n} event", "{n} events", len(ready)), files_text(sum(len(g.items) for g in ready))
+            text = tr("Here's what you hadn't applied yet: {events}, {files}.", events=events, files=files)
+        else:
+            text = tr("Here are the photos you were sorting: {files}.", files=files_text(len(self.items)))
+        if found.lost:
+            text += " " + ntr("{n} photo has moved or changed since, and was left out.", "{n} photos have moved or changed since, and were left out.", found.lost)
+        if found.undecided:
+            text += " " + ntr("Choose {n} event again: its folder isn't there now.", "Choose {n} events again: their folders aren't there now.", found.undecided)
+        self.came_back.emit(text)
+
     def close_work(self) -> None:
+        self._keep_later.stop()
         self.preview_on_hover.stop()
         if self.task:
             self.task.stop()

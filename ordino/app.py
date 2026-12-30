@@ -11,7 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QLocale, QObject, QSettings, QTranslator
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from . import APP_NAME, APP_VERSION, el, i18n, update_install
+from . import APP_NAME, APP_VERSION, el, i18n, unfinished, update_install
 from .i18n import tr
 
 SETTINGS_ORG, SETTINGS_APP = "kitsorfan", "Ordino"
@@ -82,7 +82,7 @@ def main() -> int:
     app.setWindowIcon(app_icon())
     sys.excepthook = _show_unexpected_error
     update_install.clean_downloads()
-    window = MainWindow(settings, [Path(arg) for arg in sys.argv[1:] if not arg.startswith("-")])
+    window = MainWindow(settings, [Path(arg) for arg in sys.argv[1:] if not arg.startswith("-")], unfinished.default_file())
     window.show()
     window.updates.start()
     code = app.exec()

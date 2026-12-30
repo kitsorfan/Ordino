@@ -40,6 +40,8 @@ An archive has a folder for each year, month and event. Ordino keeps to the fold
    Photos for more than one place, such as a wedding for the couple's archive and the family's, get a copy in each: **Here and elsewhere…**, then the other archive, then **Also to…**.
 4. **Check every new name, one archive at a time, and apply.** Move the files, or copy them and keep the originals.
 
+You don't have to finish in one go. Close Ordino, and the events you chose, the names you gave and the dates you corrected are there the next time.
+
 ### Events of many days
 
 A renovation or a trip comes in as a suggestion for each day. Hold Ctrl and choose the ones that belong together, or tick **Several days**, set the last one, and let Ordino choose those between. They become one event, such as `2026-08-01_13-Ανακαίνιση κουζίνας`, and each photo's name has its own day.
@@ -77,6 +79,7 @@ When a photo is in two events, that may be on purpose, so nothing happens until 
 - You see every old and new name before anything happens.
 - Nothing is overwritten, and no photo is deleted. Duplicates go to a folder for review, and only while the other copy is still there.
 - Between disks, each file is copied and compared before the original is removed.
+- A photo that was moved or changed while Ordino was closed is left out of the work that comes back.
 - **History** undoes whole batches, even one cut short by a power cut. It's kept in the archive, in `.ordino`, so it goes where the archive goes.
 
 Keep a backup anyway. If you sync the archive with a program such as FreeFileSync, turn on its detection of moved files before renaming a lot.

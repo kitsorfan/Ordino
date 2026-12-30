@@ -39,7 +39,8 @@ THEMES = {"system": N_("Like the system"), "light": N_("Light"), "dark": N_("Dar
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, settings: QSettings, sources: list[Path] | None = None) -> None:
+    def __init__(self, settings: QSettings, sources: list[Path] | None = None, unfinished: Path | None = None) -> None:
+        """sources are to be sorted right away. unfinished is the file that keeps what isn't applied yet."""
         super().__init__()
         self.settings = settings
         self.places = Places(settings)
@@ -119,6 +120,8 @@ class MainWindow(QMainWindow):
         self.sort_page.done.connect(self._applied)
         self.sort_page.other_archive.connect(lambda root: self._show_archive(self.archives[root], user_chose=False))
         self.sort_page.temp_chosen.connect(self.choose_temp)
+        self.sort_page.came_back.connect(self._came_back)
+        self.sort_page.work_file = unfinished
         self.tidy_page.done.connect(lambda outcome: self._applied(outcome, [self.archive]))
         self.tidy_page.sort_these.connect(self._sort_these)
         self.history_page.undone.connect(self._undone)
@@ -171,6 +174,7 @@ class MainWindow(QMainWindow):
         self.bar.setVisible(bool(listed))
         for tab in self.tabs.buttons():
             tab.setEnabled(self.archive is not None)
+        QTimer.singleShot(0, self.sort_page.bring_back)
 
     def edit_folders(self) -> None:
         if self.busy:
@@ -255,6 +259,12 @@ class MainWindow(QMainWindow):
         self.btn_undo.setVisible(outcome.done > 0 and len(archives) == 1)
         self.btn_show.setVisible(len(archives) == 1)
         self.notice.show()
+
+    def _came_back(self, text: str) -> None:
+        self.notice_text.setText(text)
+        for made in (self.btn_failed, self.btn_undo, self.btn_show):
+            made.hide()
+        self.notice.setVisible(bool(text))
 
     def _show_failures(self) -> None:
         if self._outcome:
@@ -369,7 +379,7 @@ class MainWindow(QMainWindow):
         return ""
 
     def closeEvent(self, event) -> None:
-        if self.sort_page.unsaved:
+        if not self.sort_page.keep_work():
             question = tr("The events you chose haven't been applied yet. Close anyway?")
             if QMessageBox.question(self, tr("Are you sure?"), question) != QMessageBox.StandardButton.Yes:
                 event.ignore()
